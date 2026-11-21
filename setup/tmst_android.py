@@ -3,7 +3,7 @@ APK (TMST).cmd / .command): the Expanded's own APK build
 (tools/android/make_apk.py), with the add-on built in as on PC.
 
     tmst_android.py               the APK (Tekken3Expanded.apk beside the Expanded's files), with
-                                  the Jukebox's Tekken 1, 2, TTT and Tekken 5 DR music (about 800 MB)
+                                  the Jukebox's Tekken 1, 2, TTT and Tekken 5 DR music (about 900 MB)
     tmst_android.py --no-music    without that music (the Jukebox: the Tekken 3 disc's music only)
     tmst_android.py --install     then installs it on the phone connected by USB (adb)
     tmst_android.py --without     the APK without the add-on (the plain Expanded's)
@@ -74,7 +74,7 @@ def addon_setup() -> None:
 def main() -> int:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument('--no-music', dest='music', action='store_false',
-                   help="without the Jukebox's Tekken 1, 2, TTT and Tekken 5 DR music (about 800 MB)")
+                   help="without the Jukebox's Tekken 1, 2, TTT and Tekken 5 DR music (about 900 MB)")
     # --music: the music was left out by default before (as PCM, about 2 GB); kept for old commands.
     a.add_argument('--music', dest='music', action='store_true', help=argparse.SUPPRESS)
     a.add_argument('--install', action='store_true', help='install it on the phone connected by USB (adb)')
