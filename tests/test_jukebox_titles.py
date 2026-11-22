@@ -85,6 +85,62 @@ class JukeboxTitlesTest(unittest.TestCase):
         jukebox_titles.update(self.root)
         self.assertEqual(self.lines('tekken1-arcade.txt'), [])
 
+    def music(self, folder: str, *names: str) -> None:
+        d = self.root / 'addons/tmst/workspace' / folder
+        d.mkdir(parents=True, exist_ok=True)
+        for name in names:
+            (d / name).write_bytes(b'T3BGM001')
+
+    def test_tekken1_hand_written_gets_missing_lines(self) -> None:
+        # issue #28: a Tekken 1 list written by hand gets the lines of the pieces
+        # both folders (the Tekken 1 disc's, the Tekken 2 disc's) have.
+        self.music('t1-music/console', 't1-music-11.bgm', 't1-music-12.bgm')
+        self.music('t2-music/console', 't2-kuma.bgm')
+        (jukebox_titles.DEFAULTS / 'tekken1-console.txt').write_text(
+            't2-kuma.bgm = Acropolis\nt1-music-11.bgm = Fighter Select\n', encoding='utf-8')
+        lists = self.root / 'addons/tmst/workspace/jukebox'
+        lists.mkdir(parents=True)
+        (lists / 'tekken1-console.txt').write_text('# mine\nt2-kuma.bgm = Mine\n', encoding='utf-8')
+        jukebox_titles.update(self.root)
+        self.assertEqual(self.lines('tekken1-console.txt'), ['t2-kuma.bgm = Mine', 't1-music-11.bgm = Fighter Select'])
+
+    def test_former_default_made_again(self) -> None:
+        # issue #28: a list of 0.x (no jukebox-titles.json yet) still the add-on's
+        # list of then is the setup's: made again from today's.
+        self.assertIn(jukebox_titles.digest(T1_CONSOLE_0_3_0), jukebox_titles.FORMER)
+        self.music('t1-music/console', 't1-music-11.bgm')
+        self.music('t2-music/console', 't2-anna.bgm')
+        now = 't2-anna.bgm = King George Island, Antarctica (T1 Console)\nt1-music-11.bgm = Fighter Select (T1 Console)\n'
+        (jukebox_titles.DEFAULTS / 'tekken1-console.txt').write_text(now, encoding='utf-8')
+        lists = self.root / 'addons/tmst/workspace/jukebox'
+        lists.mkdir(parents=True)
+        (lists / 'tekken1-console.txt').write_text(T1_CONSOLE_0_3_0, encoding='utf-8')
+        jukebox_titles.update(self.root)
+        self.assertEqual(self.lines('tekken1-console.txt'), now.splitlines())
+        # the same text after the setup wrote it once (its digest kept) and a hand changed it: it stays
+        path = lists / 'tekken1-console.txt'
+        path.write_text(T1_CONSOLE_0_3_0, encoding='utf-8')
+        jukebox_titles.update(self.root)
+        old = [line for line in T1_CONSOLE_0_3_0.splitlines() if not line.startswith('#')]
+        self.assertEqual(self.lines('tekken1-console.txt'), old + ['t1-music-11.bgm = Fighter Select (T1 Console)'])
+
+
+# data/jukebox/tekken1-console.txt of TMST 0.2.0 .. 1.0.0
+T1_CONSOLE_0_3_0 = '''# Jukebox titles, t1-console: one line per music file, "file = title".
+# Write the title you want after the "="; the setup only adds lines for new files.
+# "--disable" after the "=" (with or without a title) leaves that music out of the list.
+t2-anna.bgm = King George Island, Antarcticca (T1 Console)
+t2-armor-king.bgm = Monument Valley, USA (T1 Console)
+bruce.bgm = Marine Stadium, Japan (T1 Console)
+t2-ganryu.bgm = Kyoto, Japan (T1 Console)
+t2-kunimitsu.bgm = Angkor Wat, Cambodia (T1 Console)
+lee.bgm = Chicago, USA (T1 Console)
+pjack.bgm = Windermere, UK (T1 Console)
+t2-roger.bgm = Fiji (T1 Console)
+t2-wang.bgm = Sichuan, China (T1 Console)
+t2-kuma.bgm = Acropolis, Greece (T1 Console)
+'''
+
 
 if __name__ == '__main__':
     unittest.main()
