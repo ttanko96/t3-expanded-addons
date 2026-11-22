@@ -38,10 +38,13 @@ ADDON = Path(__file__).resolve().parents[1]
 EXPANDED = ADDON.parents[1]                 # <expanded>/addons/tmst
 
 # id, file, folders under the Expanded's folder; disc mode for Tekken 3.
-# No folders: the list is only what it names (Tekken 1, the game's only_listed).
+# Tekken 1: the Tekken 1 disc's folder and the Tekken 2 disc's (issue #28: a list
+# written by hand gets the lines it lacks of those).
 CATEGORIES = [
-    ('t1-console', 'tekken1-console.txt', [], None),
-    ('t1-arcade', 'tekken1-arcade.txt', [], None),
+    ('t1-console', 'tekken1-console.txt',
+     ['addons/tmst/workspace/t1-music/console', 'addons/tmst/workspace/t2-music/console'], None),
+    ('t1-arcade', 'tekken1-arcade.txt',
+     ['addons/tmst/workspace/t1-music/arcade', 'addons/tmst/workspace/t2-music/arcade'], None),
     ('t2-console', 'tekken2-console.txt', ['addons/tmst/workspace/t2-music/console'], None),
     ('t2-arcade', 'tekken2-arcade.txt', ['addons/tmst/workspace/t2-music/arcade'], None),
     ('t3-console', 'tekken3-console.txt', [], 0),
@@ -56,6 +59,20 @@ LISTS = 'addons/tmst/workspace/jukebox'
 # same is the setup's, made again from DEFAULTS when those change; a list
 # written by hand since stays.
 WRITTEN = 'addons/tmst/workspace/jukebox-titles.json'
+# The add-on's lists of 0.2.0 .. 1.0.0 (sha256 of data/jukebox/<file>). Before
+# WRITTEN (0.x) the setup kept no digest: a list without one that is still one
+# of these is the setup's too (issue #28), not written by hand.
+FORMER = {
+    'f1c29a3d66aad02e369363cd72d16f96477628488941c253f1e368e02939ad92',     # tekken1-arcade.txt
+    '9c668e3367d3e055a1cad5dcd8f4a672141c7641a8fa3637ddcdf2ce98c11de0',     # tekken1-console.txt
+    'c8dfa14dc7dba6eb4262205f11d6515a3e34740c90639dd6e647c43b5d07de78',     # tekken2-arcade.txt
+    '93bfad40aba9dc1c514e0d3426f2f03794ca148b6ca67cb5f2bc3c307a3c9f46',     # tekken2-console.txt
+    '20dbb38aa4112b05c258b0679d8577d612439e6099a829315f11f2cdb70b3656',     # tekken3-arcade.txt
+    'f8686f351103865be537f47711bfed3c70214a24a329cbb3e4bca85808312d4b',     # tekken3-console.txt
+    'c0697a5b3b1c2b2051d2fde202072d156828bfc1d872fe8a8c08d66cca11f497',     # ttt-arcade.txt
+    'e28a735899ecd4491d950b88fa47e345db9e4df0358df493a58280aa948d7452',     # ttt-console.txt
+    '32f6dad55f55a07dfbfe02f168ece25ed518ba0390ed43f182665340770f3884',     # tekken5-dr.txt (1.0.0)
+}
 
 # The music folders whose pieces the setup makes, each with the lists that name
 # them (Tekken 1's name the Tekken 2 folders' files too). A piece no list there
@@ -194,7 +211,8 @@ def update(root: Path) -> int:
         names = disc_music(root, mode) if mode is not None else music_files(root, folders)
         path = out / file
         old = path.read_text(encoding='utf-8') if path.is_file() else None
-        ours = old is None or written.get(file) == digest(old)
+        ours = (old is None or written.get(file) == digest(old)
+                or (file not in written and digest(old) in FORMER))
         if not ours:                    # written by hand: it stays
             text = old
         elif (DEFAULTS / file).is_file():
