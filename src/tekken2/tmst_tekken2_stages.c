@@ -45,7 +45,8 @@
  * stage stay out); the music is the stage's own (its owner's theme, the
  * Jukebox plays it: tmst_tekken2_fight_music), unless the player chose one
  * for the opponent. Their GAME RANDOM (any
- * stage of their games) draws from Tekken 2's 23 too, as many lots as stages:
+ * stage of their games) draws from Tekken 2's 23 and Tekken 1's 11 too
+ * (each with its part on; Tekken 1's: issue #33), as many lots as stages:
  * the line seen on it (GAME, RANDOM) the last time it showed, their draw
  * made, one of ours taken in its place.
  *
@@ -109,8 +110,8 @@
  * mods/t1-stages/remake has packs (the user's, 2026-11-19). Kept in t2-stages.txt too ("vs-game tekken1",
  * "vs-t1 4", "t1version classic"). No music of their own yet (the
  * fighter's). GAME OPTION's STAGES row has TEKKEN 1 (before TEKKEN 2, after
- * theirs) and RANDOM a Tekken 1 lot (2026-11-19); not in their GAME RANDOM's
- * lots yet, nor in the tournaments.
+ * theirs) and RANDOM a Tekken 1 lot (2026-11-19); their GAME RANDOM's lots
+ * have Tekken 1's 11 too (issue #33); not in the tournaments.
  *
  * Benches: TMST_T2_STAGE=N gives every fight Tekken 2's stage N (0..22)
  * (with TMST_T2_LINE as the STAGE line's: its music ours, issue #9.2),
@@ -895,13 +896,17 @@ void __wrap_tekken3_stage_select_fight(unsigned mode) {
         stage = game_first[g] + (s >= 0 ? s : pick(game_count[g]));
         line_fight = 1;
     }
-    else if (line >= 0 && their_random[line] && game_ready(G_T2)) {      /* their GAME RANDOM: ours among the lots */
+    else if (line >= 0 && their_random[line]) {      /* their GAME RANDOM: ours among the lots (ready(): either part) */
         int source, ttt, arena;
         if (__real_tekken3_stage_select_choice(mode, &source, &ttt, &arena)) {
             const char *t = getenv("TEKKEN3_STAGES_TTT");
             int n = THEIR_T3 + (tekken3_arcade_stages_source_ready(TEKKEN3_STAGE_TTT) || (t && *t == '1') ? THEIR_TTT : 0);
-            int lot = pick(n + STAGES);
-            if (lot < STAGES) { stage = lot; theirs = line_fight = 1; }
+            /* Tekken 1's 11 among them too (issue #33), each game's with its part on */
+            int t2 = game_ready(G_T2) ? STAGES : 0, t1 = game_ready(G_T1) ? T1_STAGES : 0;
+            int lot = pick(n + t2 + t1);
+            if (lot < t2) stage = lot;
+            else if (lot < t2 + t1) stage = T1_FIRST + lot - t2;
+            if (stage >= 0) theirs = line_fight = 1;
         }
     }
     if (line >= 0) armed[line] = 0;
