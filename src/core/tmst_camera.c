@@ -108,7 +108,17 @@ extern void __tmst_chain_func_80048240(CPUState *cpu);
 extern void __real_func_80048240(CPUState *cpu);
 void __tmst_chain_func_80048240(CPUState *cpu) { __real_func_80048240(cpu); }
 #endif
+/* src/tekken1/tmst_tekken1_stages.c: King George Island's swell, the
+ * camera's roll round each drawing (issue #27) */
+void tmst_tekken1_scene_begin(void);
+void tmst_tekken1_scene_end(void);
 void __wrap_func_80048240(CPUState *cpu) {
+    static uint32_t ret, sp;
+    static int scene;
+    if (cpu->pc == 0) {
+        tmst_tekken1_scene_begin();
+        ret = cpu->gpr[31]; sp = cpu->gpr[29]; scene = 1;
+    }
     if (cpu->pc == 0 && saved) {
         if (!have_h) { game_h = cpu->gte_ctrl[GTE_H]; have_h = 1; }
         if (free_on) {
@@ -123,6 +133,7 @@ void __wrap_func_80048240(CPUState *cpu) {
         }
     }
     __tmst_chain_func_80048240(cpu);
+    if (scene && cpu->pc == ret && cpu->gpr[29] == sp) { scene = 0; tmst_tekken1_scene_end(); }
 }
 
 /* A fighter's drawing (0x8003A818, a0 its record: from 0x8002BA64, for
