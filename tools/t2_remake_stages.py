@@ -650,6 +650,9 @@ def convert(disc: Path, out: Path, tekken3: Path | None, say=print, only=None, s
     lightning's flashes and thunder from storm, TTT's stage 4 pack, when
     given). Returns their names relative to out."""
     folder = out / REMAKE
+    # without tekken3.zip only the Classic's copies come here, and gen.build()
+    # (which makes the folder otherwise) never runs: a fresh install had none (issue #32)
+    folder.mkdir(parents=True, exist_ok=True)
     pictures = out / PICTURES
     gen.PICTURES[:] = [str(pictures)] if pictures.is_dir() else []      # the Hong Kong sign's words too
     by_stage = owners()

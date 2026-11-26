@@ -459,7 +459,9 @@ def tekken2_remake_stages() -> None:
     if have.get('stamp') == want and all((out / n).is_file() for n in have.get('files', [])):
         return
     if not tekken3:
-        log('Tekken 2 Remake stages: no tekken3.zip (the Expanded setup’s), the Classic’s packs in their place')
+        # the arcade stages kept from an earlier build are not enough: the Remake reads the zip (issue #32)
+        log('Tekken 2 Remake stages: no tekken3.zip (the Expanded setup’s), the Classic’s packs in their place; '
+            'for the Remake give tekken3.zip (Tekken 3 arcade) to the Expanded setup again')
     if tekken3 and not storm:
         log('Tekken 2 Remake stages: no TTT stage packs (TTT1 Stages), the lightning without flashes or thunder')
     log('Tekken 2 Remake stages: building them (a few minutes)')
