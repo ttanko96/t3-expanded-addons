@@ -583,13 +583,20 @@ extern void __tmst_chain_func_80036CAC(CPUState *cpu);
 extern void __real_func_80036CAC(CPUState *cpu);
 void __tmst_chain_func_80036CAC(CPUState *cpu) { __real_func_80036CAC(cpu); }
 #endif
+void tmst_t2bh_draw_begin(uint32_t row);          /* src/tekken2/tmst_tekken2_bighead.c (issue #30) */
+void tmst_t2bh_draw_end(void);
+static void chain_80036CAC(CPUState *cpu) {
+    if (cpu->pc == 0 || cpu->pc == 0x80036cacu) tmst_t2bh_draw_begin(cpu->gpr[4]);
+    __tmst_chain_func_80036CAC(cpu);
+    tmst_t2bh_draw_end();
+}
 void __wrap_func_80036CAC(CPUState *cpu) {
     int32_t at[6];
     uint32_t ot = cpu->gpr[6];
-    if (!tmst_tekken2_mirror(at) && !tmst_tekken1_screen_on()) { __tmst_chain_func_80036CAC(cpu); return; }
+    if (!tmst_tekken2_mirror(at) && !tmst_tekken1_screen_on()) { chain_80036CAC(cpu); return; }
     uint32_t base = psx_mod_read_word(psx_mod_read_word(DRAWENV) + 4);
     uint32_t slot = ot + 4, before = base && ot == base ? psx_mod_read_word(slot) & 0xffffffu : 0xffffffffu;
-    __tmst_chain_func_80036CAC(cpu);
+    chain_80036CAC(cpu);
     if (before == 0xffffffffu) return;
     uint32_t head = psx_mod_read_word(slot) & 0xffffffu;
     if (head == before) return;

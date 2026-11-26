@@ -43,7 +43,8 @@
  * back at its return: the record, the light and the next bones never see it.
  * Tekken 3's bones come in Tekken 2's parts' order (measured: 2 the head,
  * 6 / 10 the hands, 14 / 17 the feet), so Tekken 2's table is taken bone for
- * bone; bone 18 (the hair, at the head's place) grows with the head.
+ * bone; the accessories 18..21 follow their parent (a native's hair at the
+ * head's place grows with it; a guest's ears, tails: issue #30, below).
  *
  * Bench: TMST_T2_BIGHEAD=1 / 2 takes the row as BIG / BIGGER (the fights'
  * rule kept); TMST_T2_BH_BONES="2:1.5;6:1.25,1.625,1.625" (bone:s or
@@ -248,6 +249,65 @@ static int bone_of(uint32_t a2, uint32_t *record) {
     return -1;
 }
 
+/* The accessory bones (18..21: a guest's ears, tails, hair, skirts; a
+ * native's hair) follow their parent (issue #30: Roger's ears stayed small
+ * inside the grown head). The parent: the address of its matrix at the
+ * bone's +0x40 (0x8003AFCC's loop hands it to 0x8003B5C0 as a0; measured:
+ * Roger 18 -> 11, 19 -> 18, 20 / 21 -> 2, a native's 18 -> 2). The bone's
+ * place as drawn: the parent's as drawn plus its offset in the parent's
+ * axes times the parent's scale (the grown head carries the ears out); its
+ * mesh the parent's scale when that is the same on all three axes (the
+ * head), else as it is (Roger's tail no more the head's x1.5: only carried
+ * out by the thicker hips). Bones 0..17 keep their places (Tekken 2's way).
+ * Per record, the places and scales drawn in this pass (bone 0 starts one). */
+static double drawn_at[RECORDS][BONE_COUNT][3], drawn_scale[RECORDS][BONE_COUNT][3];
+static unsigned drawn_pass[RECORDS][BONE_COUNT], pass[RECORDS];
+
+static int parent_of(uint32_t record, int bone) {
+    uint32_t a = psx_mod_read_word(record + BONES + (uint32_t)bone * BONE_BYTES + 0x40), first = record + BONES;
+    if (a < first || (a - first) % BONE_BYTES) return -1;
+    int p = (int)((a - first) / BONE_BYTES);
+    return p < bone ? p : -1;
+}
+
+/* The bone's drawn place and scale this pass (not drawn: the record's, 1). */
+static void drawn(int r, uint32_t record, int b, int size, double at[3], double s[3]) {
+    if (pass[r] && drawn_pass[r][b] == pass[r]) {
+        memcpy(at, drawn_at[r][b], sizeof drawn_at[r][b]); memcpy(s, drawn_scale[r][b], sizeof drawn_scale[r][b]);
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        at[i] = s32(record + BONES + (uint32_t)b * BONE_BYTES + PLACE + 4u * (uint32_t)i);
+        s[i] = b < 18 && scales[size][b][0] > 0 ? scales[size][b][i] : 1.0;
+    }
+}
+
+/* An accessory's world matrix (a1: 3x3, place at +0x14) moved and scaled;
+ * 0: not an accessory with a parent (the table then). */
+static int accessory(uint32_t record, int bone, int size, uint32_t world) {
+    int r = (int)((record - RECORD) / RECORD_STRIDE), p;
+    if (bone < 18 || (p = parent_of(record, bone)) < 0) return 0;
+    double pat[3], ps[3], off[3], at[3], s[3], t[3];
+    drawn(r, record, p, size, pat, ps);
+    uint32_t pm = record + BONES + (uint32_t)p * BONE_BYTES;
+    for (int i = 0; i < 3; i++) t[i] = s32(world + PLACE + 4u * (uint32_t)i) - s32(pm + PLACE + 4u * (uint32_t)i);
+    for (int c = 0; c < 3; c++) {                   /* the offset in the parent's axes (its columns) */
+        off[c] = 0;
+        for (int i = 0; i < 3; i++) off[c] += s16(pm + 2u * (uint32_t)(i * 3 + c)) / 4096.0 * t[i];
+    }
+    for (int i = 0; i < 3; i++) {
+        at[i] = pat[i];
+        for (int c = 0; c < 3; c++) at[i] += s16(pm + 2u * (uint32_t)(i * 3 + c)) / 4096.0 * off[c] * ps[c];
+    }
+    int even = ps[0] == ps[1] && ps[1] == ps[2];
+    for (int i = 0; i < 3; i++) s[i] = even ? ps[i] : 1.0;
+    memcpy(drawn_at[r][bone], at, sizeof at); memcpy(drawn_scale[r][bone], s, sizeof s);
+    drawn_pass[r][bone] = pass[r];
+    for (int i = 0; i < 3; i++) psx_mod_write_word(world + PLACE + 4u * (uint32_t)i, (uint32_t)(int32_t)(at[i] < 0 ? at[i] - 0.5 : at[i] + 0.5));
+    if (s[0] != 1.0) scale_columns(world, s);
+    return 1;
+}
+
 extern void __tmst_chain_func_8003B71C(CPUState *cpu);
 #ifdef TMST_BRIDGE_func_8003B71C
 extern void __real_func_8003B71C(CPUState *cpu);
@@ -255,27 +315,139 @@ void __tmst_chain_func_8003B71C(CPUState *cpu) { __real_func_8003B71C(cpu); }
 #endif
 void __wrap_func_8003B71C(CPUState *cpu) {
     static uint32_t ret, sp, world;
-    static uint8_t kept[18];                   /* the 3x3 */
+    static uint8_t kept[PLACE + 12];           /* the 3x3 and the place */
     static int changed;
     if (cpu->pc == 0 || cpu->pc == 0x8003b71cu) {
         changed = 0;
         uint32_t record = 0;
         int bone, size = size_now();
-        if (dump == 2 && bone_of(cpu->gpr[6], &record) == 0) census(size);        if (size != OFF && (bone = bone_of(cpu->gpr[6], &record)) >= 0) {
+        if (dump == 2 && bone_of(cpu->gpr[6], &record) == 0) census(size);
+        if (size != OFF && (bone = bone_of(cpu->gpr[6], &record)) >= 0) {
             if (dump == 1 && record == RECORD && bone == 0 && ++drawings % 240 == 1) dump_bones(record);
+            int r = (int)((record - RECORD) / RECORD_STRIDE);
+            if (bone == 0) pass[r]++;
+            world = cpu->gpr[5];
+            for (uint32_t i = 0; i < sizeof kept; i++) kept[i] = psx_mod_read_byte(world + i);
             const double *s = scales[size][bone];
-            if (s[0] > 0) {
-                world = cpu->gpr[5];
-                for (uint32_t i = 0; i < sizeof kept; i++) kept[i] = psx_mod_read_byte(world + i);
-                scale_columns(world, s);
-                changed = 1; ret = cpu->gpr[31]; sp = cpu->gpr[29];
-            }
+            if (accessory(record, bone, size, world)) changed = 1;
+            else if (s[0] > 0) { scale_columns(world, s); changed = 1; }
+            if (changed) { ret = cpu->gpr[31]; sp = cpu->gpr[29]; }
         }
     }
     __tmst_chain_func_8003B71C(cpu);
     if (!changed || cpu->pc != ret || cpu->gpr[29] != sp) return;
     changed = 0;
     for (uint32_t i = 0; i < sizeof kept; i++) psx_mod_write_byte(world + i, kept[i]);
+}
+
+#ifdef TMST_HAS_TETSUJIN_TAIL
+/* Tetsujin's and Kinjin's tail on Roger's moves (the Expanded's
+ * src/tekken3_ttt1_mod.c tekken3_ttt1_tail: its root is the record's bone 0
+ * (tools/ttt1/tail.py ROOT_BONE) plus the .tail file's offset in that bone's
+ * frame) stayed at the hips' old place inside the thicker hips (issue #30).
+ * For the call, bone 0's 3x3 is taken through the hips' (bone 11, the same
+ * place, other axes) growth, R11 S11 R11^T R0, so the root goes where the
+ * grown hips carry it; put back at its return. The tail itself keeps its
+ * size (Tekken 2's table grows no tail). */
+int __real_tekken3_ttt1_tail(unsigned player, unsigned parity);
+int __wrap_tekken3_ttt1_tail(unsigned player, unsigned parity) {
+    int size = size_now();
+    if (size == OFF || player > 1 || scales[size][11][0] <= 0) return __real_tekken3_ttt1_tail(player, parity);
+    uint32_t m0 = RECORD + player * RECORD_STRIDE + BONES, m11 = m0 + 11u * BONE_BYTES;
+    double r0[9], r11[9], a[9];
+    uint8_t kept[18];
+    for (int i = 0; i < 9; i++) { r0[i] = s16(m0 + 2u * (uint32_t)i) / 4096.0; r11[i] = s16(m11 + 2u * (uint32_t)i) / 4096.0; }
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) {
+            a[i * 3 + j] = 0;
+            for (int c = 0; c < 3; c++) a[i * 3 + j] += r11[i * 3 + c] * scales[size][11][c] * r11[j * 3 + c];
+        }
+    for (uint32_t i = 0; i < sizeof kept; i++) kept[i] = psx_mod_read_byte(m0 + i);
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) {
+            double v = 0;
+            for (int k = 0; k < 3; k++) v += a[i * 3 + k] * r0[k * 3 + j];
+            psx_mod_write_half(m0 + 2u * (uint32_t)(i * 3 + j), (uint16_t)clamp16(v * 4096.0));
+        }
+    int n = __real_tekken3_ttt1_tail(player, parity);
+    for (uint32_t i = 0; i < sizeof kept; i++) psx_mod_write_byte(m0 + i, kept[i]);
+    return n;
+}
+#endif
+
+/* Yoshimitsu's sword glow (0x8003172C, a0 the actor; Mokujin's on his
+ * moves too, whose sword the Expanded draws apart and plain: left as it is;
+ * the Expanded wraps it, src/tekken3_ttt1_mod.c, chained): its
+ * points are taken in the record's bone 10 (the hand), which does not grow,
+ * while the sword, in the hand's mesh, grows with it (issue #30: the user
+ * wants the sword as Tekken 2's table makes it, its glow grown with it).
+ * For the call the record's bone 10 3x3 gets the hand's scale, put back at
+ * its return (the call may stop at a slice and go on later). */
+extern void __tmst_chain_func_8003172C(CPUState *cpu);
+#ifdef TMST_BRIDGE_func_8003172C
+extern void __real_func_8003172C(CPUState *cpu);
+void __tmst_chain_func_8003172C(CPUState *cpu) { __real_func_8003172C(cpu); }
+#endif
+void __wrap_func_8003172C(CPUState *cpu) {
+    static uint32_t ret, sp, hand;
+    static uint8_t kept[18];
+    static int changed;
+    if (cpu->pc == 0 || cpu->pc == 0x8003172cu) {
+        if (changed) { for (uint32_t i = 0; i < sizeof kept; i++) psx_mod_write_byte(hand + i, kept[i]); changed = 0; }
+        int size = size_now();
+        uint32_t a = cpu->gpr[4];
+        for (uint32_t p = 0; size != OFF && scales[size][10][0] > 0 && p < RECORDS; p++)
+            if (a == RECORD + p * RECORD_STRIDE && psx_mod_read_half(a + 0x18) == 4) {
+                hand = a + BONES + 10u * BONE_BYTES;
+                for (uint32_t i = 0; i < sizeof kept; i++) kept[i] = psx_mod_read_byte(hand + i);
+                scale_columns(hand, scales[size][10]);
+                changed = 1; ret = cpu->gpr[31]; sp = cpu->gpr[29];
+            }
+    }
+    __tmst_chain_func_8003172C(cpu);
+    if (!changed || cpu->pc != ret || cpu->gpr[29] != sp) return;
+    changed = 0;
+    for (uint32_t i = 0; i < sizeof kept; i++) psx_mod_write_byte(hand + i, kept[i]);
+}
+
+/* The Expanded's extras drawn after a guest's head (src/tekken3_ttt1_renderer.c,
+ * its 0x80036CAC wrapper: Tetsujin's tail, Unknown's blade and hilt, Mokujin's
+ * and Tetsujin's swords, Devil's laser) are projected by project_beam: the
+ * point taken into the head's frame by the record's head matrix, then through
+ * the GTE's rotation as the head was drawn with it, ours grown. So all of them
+ * came out grown about the head (issue #30: the tail away from the body,
+ * worse at BIGGER; the blades too big). Around that drawing (src/tekken2/
+ * tmst_tekken2_mirror.c) the records' head matrices are divided by the head's
+ * scale, so the projection is the plain one again; put back after. */
+static uint8_t head_kept[2][18];
+static int head_changed;
+void tmst_t2bh_draw_begin(uint32_t row) {
+    head_changed = 0;
+    int size = size_now();
+    double s = size == OFF ? 0 : scales[size][2][0];
+    if (s <= 0 || s == 1.0) return;
+    int head = 0;
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t m = psx_mod_read_word(0x8009bd28u + 4u * p);
+        if (m && row == m + 16u + 19u * 56u) head = 1;
+    }
+    if (!head) return;
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t m = RECORD + p * RECORD_STRIDE + BONES + 2u * BONE_BYTES;
+        for (uint32_t i = 0; i < 18; i++) head_kept[p][i] = psx_mod_read_byte(m + i);
+        double inv[3];
+        for (int c = 0; c < 3; c++) inv[c] = 1.0 / scales[size][2][c];
+        scale_columns(m, inv);
+    }
+    head_changed = 1;
+}
+void tmst_t2bh_draw_end(void) {
+    if (!head_changed) return;
+    head_changed = 0;
+    for (uint32_t p = 0; p < 2; p++) {
+        uint32_t m = RECORD + p * RECORD_STRIDE + BONES + 2u * BONE_BYTES;
+        for (uint32_t i = 0; i < 18; i++) psx_mod_write_byte(m + i, head_kept[p][i]);
+    }
 }
 
 /* ---- the voices ---- */
