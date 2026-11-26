@@ -235,7 +235,8 @@ reach and the camera stay as they are.
   2.25 times), kept beside the memory card, in `t2-bighead.txt`. Switch the part on in the Mods tab first: without it
   the row is not there.
 - **Who and where:** all fighters, the CPU too, TTT1 guests included, in Arcade, VS, Team Battle, Tournament, Time
-  Attack, Survival, Practice, Tekken Ball and Tekken Force (the enemies there too).
+  Attack, Survival, Practice, Tekken Ball and Tekken Force (the enemies there too), and the attract: Tekken 3's
+  Embu, the TTT Embu and the CPU's demo fights (their voices as they are).
 - **The whole fight:** the entrance, the rounds, the KO, the winner's pose and the continue.
 - **Voices:** the fighters' cries sound 3 semitones higher, as Tekken 2 has them (both sizes). TTT1 guests too:
   their voice bank is handed to the game raised, as `t2-bighead-voices.juv` beside the memory card; a change of the

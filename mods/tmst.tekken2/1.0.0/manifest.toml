@@ -76,7 +76,7 @@ requires_feature = "tekken2"
 [[feature]]
 id = "bighead"
 name = "Big Head Mode"
-description = "Tekken 2's hidden Big Head Mode: the fighters' heads and hands grow and their arms and legs get thicker, as Tekken 2's own table has them, only the look (the hits stay the same), and their voices sound 3 semitones higher, as in Tekken 2. Not Select held at the selector as in Tekken 2: GAME OPTION's TEKKEN 2 BIG HEAD MODE row, OFF, BIG or BIGGER (Tekken 2's two sizes). All fighters, in Arcade, VS, Team Battle, Tournament, Time Attack, Survival, Practice, Tekken Ball and Tekken Force. Needs Tekken 2 Content. Restart after changing."
+description = "Tekken 2's hidden Big Head Mode: the fighters' heads and hands grow and their arms and legs get thicker, as Tekken 2's own table has them, only the look (the hits stay the same), and their voices sound 3 semitones higher, as in Tekken 2. Not Select held at the selector as in Tekken 2: GAME OPTION's TEKKEN 2 BIG HEAD MODE row, OFF, BIG or BIGGER (Tekken 2's two sizes). All fighters, in Arcade, VS, Team Battle, Tournament, Time Attack, Survival, Practice, Tekken Ball and Tekken Force, and the attract's Embus and demo fights. Needs Tekken 2 Content. Restart after changing."
 group = "TMST / Tekken 2 Content"
 default_enabled = false
 
