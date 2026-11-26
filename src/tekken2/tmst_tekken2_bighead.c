@@ -72,6 +72,8 @@ enum { RECORD = 0x800a9228, RECORD_STRIDE = 0x188c, RECORDS = 3, BONES = 0x8f4, 
 enum { ARCADE = 0, VS = 1, TEAM_BATTLE = 2, TIME_ATTACK = 3, SURVIVAL = 4, PRACTICE = 5, BALL = 7, FORCE = 8,
        ROW_MODES = 1u << ARCADE | 1u << VS | 1u << TEAM_BATTLE | 1u << TIME_ATTACK | 1u << SURVIVAL |
                    1u << PRACTICE | 1u << BALL | 1u << FORCE };
+/* The attract (issue #35): its mode, and Tekken 3's Embu's screen. */
+enum { ATTRACT = 6, EMBU = 6 };
 /* The voices: 3 semitones up (Tekken 2's note + 3). */
 enum { SOUND_PLAY_RETURN = 0x80075524, OWN_BANK = 0xc000 };
 enum { OFF, BIG, BIGGER, VALUES };
@@ -184,13 +186,19 @@ static void menu(void) {
 /* ---- which fights, which size ---- */
 
 /* The size this frame: the part on, the row (or the bench) not OFF, one of
- * the row's modes, the fight's screen; else OFF. */
+ * the row's modes, the fight's screen; else OFF. The attract too (issue #35,
+ * measured): its mode is 6, the TTT Embu (the cinematic, fight phase 17) and
+ * the CPU's demo fights on the fight's screen, Tekken 3's Embu (the guests'
+ * too) on its own screen 6; all drawn through the records as a fight. Not
+ * in ROW_MODES (GAME OPTION's lamps), not for the voices (voices_on). */
 static int size_now(void) {
     if (!part || !tmst_tekken2_on()) return OFF;
     int s = bench_on() ? bench : wanted;
-    if (s == OFF || psx_mod_read_word(SCREEN) != FIGHT) return OFF;
-    uint32_t m = psx_mod_read_word(MODE);
-    return m <= 31 && (ROW_MODES >> m & 1u) ? s : OFF;
+    if (s == OFF) return OFF;
+    uint32_t screen = psx_mod_read_word(SCREEN), m = psx_mod_read_word(MODE);
+    if (screen == EMBU) return s;
+    if (screen != FIGHT) return OFF;
+    return m == ATTRACT || (m <= 31 && (ROW_MODES >> m & 1u)) ? s : OFF;
 }
 
 /* The head's scale now (1: not grown), for the Wireframe Mode's camera
@@ -427,8 +435,11 @@ void tmst_t2bh_draw_begin(uint32_t row) {
     double s = size == OFF ? 0 : scales[size][2][0];
     if (s <= 0 || s == 1.0) return;
     int head = 0;
+    /* Tekken 3's Embu (issue #35): its models at 0x800ADEC8, where the
+     * Expanded draws the stick and the tail after the head. */
+    uint32_t models = psx_mod_read_word(SCREEN) == EMBU ? 0x800adec8u : 0x8009bd28u;
     for (uint32_t p = 0; p < 2; p++) {
-        uint32_t m = psx_mod_read_word(0x8009bd28u + 4u * p);
+        uint32_t m = psx_mod_read_word(models + 4u * p);
         if (m && row == m + 16u + 19u * 56u) head = 1;
     }
     if (!head) return;
