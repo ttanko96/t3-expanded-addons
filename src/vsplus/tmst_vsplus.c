@@ -32,9 +32,15 @@
  *    SELECT's VRAM).
  *  - The fight: the fighter record's +0xC5 nonzero makes its input the AI's
  *    (0x8002C278); held on player 2's record (CVC: both) through the fight
- *    screen. The human flags (0x800AE1F8) stay as VS has them: zeroed while
- *    choosing, the game draws the CPU's fighter itself; kept, the HUD names
- *    and player 1's START (pause) stay.
+ *    screen. The human flags (0x800AE1F8 + 2 p) stay as VS has them while
+ *    choosing (zeroed there, the game draws the CPU's fighter itself); in
+ *    the fight screen they are 0 for the sides the AI plays (issue #34: the
+ *    Expanded takes a side for the CPU's from them, Unknown's moveset
+ *    switch among others), put back as they were once the screen is left.
+ *    CPU VS CPU: player 1's back at 1 while its START is held or the fight
+ *    is paused (the game takes START only from a human side, 0x8002B838).
+ *    The 1 to 0 in the fight looks like a Continue to the Expanded and to
+ *    the STAGES row; VS BATTLE SELECT after the fight forgets it.
  *  - The CPU's level: 0x800AE211 (the AI table's stage, 0..9) held at 9 as
  *    Team Battle has it, on GAME OPTION's difficulty (0x800AE208, taken by
  *    the game when the mode starts; the Expanded's extra levels go through
@@ -70,7 +76,8 @@ static int second_pad(void) { return (psx_mod_read_byte(PADS) & 2) != 0; }
 
 /* ---- the session (PLAYER VS CPU, CPU VS CPU) ---- */
 enum { MODE = 0x800afa88u, BLOCKS = 0x800b8d70u, BLOCK = 172, DONE = 12, VS_SELECT = 10, LOADING = 11, FIGHT = 8,
-       AI_STAGE = 0x800ae211u, AI_LEVEL = 9, RECORD = 0x800a9228u, RECORD_SIZE = 0x188c, AI_INPUT = 0xc5 };
+       AI_STAGE = 0x800ae211u, AI_LEVEL = 9, RECORD = 0x800a9228u, RECORD_SIZE = 0x188c, AI_INPUT = 0xc5,
+       HUMANS = 0x800ae1f8u };
 static struct {
     int on, mode, forced;                /* a session; its choice; the second port taken as connected by us */
     int routing, release;                /* player 1's pad plays player 2; waiting for every button let go */
@@ -78,7 +85,31 @@ static struct {
     uint8_t ai;                          /* the CPU's level before the session */
     int shown;                           /* our primitives (the cursor) asked for on VS BATTLE SELECT */
     int seen_vs;                         /* VS BATTLE SELECT reached (the menu after it ends the session) */
+    int cpu_sides;                       /* the human flags taken over in the fight (issue #34) */
+    uint16_t human[2];                   /* what they were */
+    int start;                           /* CVC: player 1's START held */
 } ss;
+/* The fight: the AI's sides not human (issue #34); CVC's player 1 human
+ * while it pauses. Off: as they were. */
+static int cpu_side(int p) { return p == 1 || ss.mode == CVC; }
+static void humans_take(void) {
+    if (!ss.cpu_sides) {
+        for (int p = 0; p < 2; p++) ss.human[p] = psx_mod_read_half(HUMANS + (uint32_t)p * 2);
+        ss.cpu_sides = 1;
+        tmst_log("vs-plus: the AI's sides not human in the fight (were %u, %u)", ss.human[0], ss.human[1]);
+    }
+    for (int p = 0; p < 2; p++) {
+        if (!cpu_side(p)) continue;
+        uint16_t v = p == 0 && (ss.start || tmst_pause_player() >= 0) ? (ss.human[0] ? ss.human[0] : 1) : 0;
+        if (psx_mod_read_half(HUMANS + (uint32_t)p * 2) != v) psx_mod_write_half(HUMANS + (uint32_t)p * 2, v);
+    }
+}
+static void humans_back(void) {
+    if (!ss.cpu_sides) return;
+    for (int p = 0; p < 2; p++) psx_mod_write_half(HUMANS + (uint32_t)p * 2, ss.human[p]);
+    ss.cpu_sides = 0; ss.start = 0;
+    tmst_log("vs-plus: the human flags back (%u, %u)", ss.human[0], ss.human[1]);
+}
 static unsigned block_state(int p) { return psx_mod_read_word(BLOCKS + (uint32_t)p * BLOCK) & 0xffffu; }
 static void session_begin(int mode) {
     ss.on = 1; ss.mode = mode; ss.routing = 0; ss.release = 1;
@@ -89,6 +120,7 @@ static void session_begin(int mode) {
 }
 static void session_end(void) {
     if (!ss.on) return;
+    humans_back();
     psx_mod_write_byte(AI_STAGE, ss.ai);
     if (ss.forced) tmst_compat_pad_set(1, 0, 0xffff);
     tmst_log("vs-plus: session over");
@@ -212,8 +244,12 @@ static uint16_t input(int player, uint16_t buttons) {
         if (player == 1) return ss.routing && !ss.release ? ss.p1 : 0xffff;   /* a real second pad never plays */
         /* CPU VS CPU's fight: player 1's pad only pauses (the pause menu
          * takes every button). */
-        if (ss.mode == CVC && psx_mod_read_half(SCREEN) == FIGHT && tmst_pause_player() < 0)
+        if (ss.mode == CVC && psx_mod_read_half(SCREEN) == FIGHT && tmst_pause_player() < 0) {
+            /* Player 1 human for its START before the game reads it (issue #34). */
+            ss.start = (buttons & TMST_PAD_START) == 0;
+            if (ss.cpu_sides) humans_take();
             return buttons | (uint16_t)~TMST_PAD_START;
+        }
         int r = wants_routing();
         if (r != ss.routing) { ss.routing = r; ss.release = 1; tmst_log("vs-plus: player 1's pad %s", r ? "plays player 2" : "its own again"); }
         if (ss.release) {
@@ -337,11 +373,13 @@ static void session_tick(void) {
     unsigned screen = psx_mod_read_half(SCREEN);
     if (screen == VS_SELECT) ss.seen_vs = 1;
     if (screen == MENU && ss.seen_vs) { session_end(); return; }
+    if (screen != FIGHT) humans_back();
     if (psx_mod_read_word(MODE) != VS) return;
     if (screen == VS_SELECT || screen == LOADING || screen == FIGHT) psx_mod_write_byte(AI_STAGE, AI_LEVEL);
     if (screen == FIGHT) {
         psx_mod_write_byte(RECORD + RECORD_SIZE + AI_INPUT, 1);
         if (ss.mode == CVC) psx_mod_write_byte(RECORD + AI_INPUT, 1);
+        humans_take();
     }
     if (screen == VS_SELECT) { tmst_overlay_show_prims(); ss.shown = 1; }
     else if (ss.shown) { ss.shown = 0; if (!tmst_overlay_visible()) tmst_overlay_hide(); }
