@@ -74,6 +74,7 @@ set(TMST_WRAPS
     "psx_sdl_audio_open|src/core/tmst_audio.c"
     "spu_write|src/tekken2/tmst_tekken2_bighead.c"
     "tekken3_guest_generation|src/tekken2/tmst_tekken2_bighead.c|GUEST_GENERATION"
+    "tekken3_ttt1_tail|src/tekken2/tmst_tekken2_bighead.c|TETSUJIN_TAIL"
     "tekken3_ttt1_wolf_after_actor|src/compat/tmst_compat.c|UNKNOWN_WOLF"
     "tekken3_ttt1_wolf_high_vram_used|src/compat/tmst_compat.c|UNKNOWN_WOLF"
     "tekken3_cine_pending|src/compat/tmst_compat.c|WOLF_CINE"
@@ -138,6 +139,7 @@ set(TMST_CHAINS
     "func_80036CAC|src/tekken2/tmst_tekken2_mirror.c"
     "func_80064E10|src/tekken2/tmst_tekken2_wireframe.c"
     "func_8003B71C|src/tekken2/tmst_tekken2_bighead.c"
+    "func_8003172C|src/tekken2/tmst_tekken2_bighead.c"
     "func_800885D8|src/tekken2/tmst_tekken2_bighead.c"
 )
 
