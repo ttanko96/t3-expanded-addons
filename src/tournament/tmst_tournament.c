@@ -2359,13 +2359,23 @@ static void tick(void) {
 }
 
 /* The music the game starts: none from the fight's end to the grid (the
- * results' piece, heard under the cover while they are skipped). */
+ * results' piece, heard under the cover while they are skipped). The
+ * tournament's end (issue #29, the user's choice): won, the Result (music 2)
+ * for the results' piece; lost, the results' own (music 6) let through; then
+ * the grid's Fighter Select (1) not played: that piece goes on under the
+ * screens. The game's music table and the Expanded's BGM SELECT (after us)
+ * pick the Console or Arcade one, SILENT none. */
+enum { MUSIC_SELECT = 1, MUSIC_RESULT = 2, MUSIC_RESULTS = 6 };
 static int music(int id) {
     if (!on || mt.flow == FLOW_NONE) return id;
     unsigned screen = psx_mod_read_word(SCREEN);
+    int end = mt.flow == FLOW_BETWEEN && (mt.outcome == CHAMPION || mt.outcome == ELIMINATED);
     int quiet = mt.cover && (screen == RESULTS || screen == BOOT_LOADING || screen == FIGHT);
-    tmst_log("tournament: music %d on screen %u%s", id, screen, quiet ? ", not played" : "");
-    return quiet ? -1 : id;
+    int to = quiet ? -1 : id;
+    if (end && screen == RESULTS && id == MUSIC_RESULTS) to = mt.outcome == CHAMPION ? MUSIC_RESULT : id;
+    else if (end && id == MUSIC_SELECT) to = -1;
+    tmst_log("tournament: music %d on screen %u%s", id, screen, to < 0 ? ", not played" : to != id ? ", the Result" : "");
+    return to;
 }
 
 static void activate(void) {
