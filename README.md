@@ -76,6 +76,8 @@ The King of Iron Fist Tournament, as an additional game mode of its own.
 - **The bracket:** 16 fighters, single elimination: first round, quarter final, semi final, final, then the Grand
   Final against the boss. A match is won with two rounds, each round starting with full life; the CPU gets stronger
   from round to round of the tournament. The other matches of a round are decided as you play yours.
+- **The end's music:** won, Tekken 3's Result music on the bracket and CHAMPION; lost, the results' piece on
+  TOURNAMENT OVER (Console or Arcade as BGM SELECT says, SILENT none).
 - **The bosses:**
     · Tekken 1 - Heihachi
     · Tekken 2 - Kazuya, then Devil
