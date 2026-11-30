@@ -1,0 +1,77 @@
+/* tmst.ui.skin-selector: a fighter's rows on the panel (the user's request,
+ * 2026-11-29, docs/handoffs/skin_selector_prompt.md), in this order, each
+ * only where it exists:
+ *
+ *   T3 P1..P3    a native on its TTT1 model of Tekken 3's own costume (TTT1
+ *                keeps them in RP triangle, RK circle, Start; Anna's and
+ *                Mokujin's in LP, LK, Anna's third in RP), each with its file;
+ *   TTT P1..P2   the native's TTT1 costumes (LP square, LK cross; Anna's RK;
+ *                Mokujin's RP alone: his RK and Start are his LK and RP again);
+ *                a guest's costumes TTT P1..P3, each with its files;
+ *   P1..P3       a native without TTT1 models (Gon, Dr. B: named T3 P1..P3;
+ *                any without the import): the game's punch, kick and third
+ *                costume (the third once unlocked, 0x80097EF4), the
+ *                Expanded's model;
+ *   EXTRA 1..n   the Expanded's skins of the fighter (its outfit gallery's
+ *                catalog, those whose pack the OpenGL renderer loaded): the
+ *                key of the costume each is drawn over (square punch, cross
+ *                kick), on the PS1 model (the skin is a texture of the PS1
+ *                costume's), the skin worn in the fights (F5).
+ *
+ * Each row says which button picks it (the panel hands it to the game, as
+ * a press of the player's) and what the game and the Expanded then make of
+ * it: the game's costume (0 punch, 1 kick, 2 third) and the TTT1 variant
+ * (-1: the PS1 model, which the core's model hook keeps). The Expanded's
+ * keys (src/tekken3_native_moves.c record_key, turn_keys): square / triangle
+ * the punch costume, cross / circle the kick one, Start the third, R1 the
+ * third for a native drawn by its TTT1 models with an RP model (the game
+ * gets triangle); in Team Battle and Tekken Ball Start keeps its own job:
+ * triangle takes the third costume there. Built and tested alone. */
+#ifndef TMST_SKINS_ROWS_H
+#define TMST_SKINS_ROWS_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { TMST_ROW_T3, TMST_ROW_TTT, TMST_ROW_EXTRA };
+enum { TMST_SKIN_ROWS_MAX = 16, TMST_SKIN_EXTRAS_MAX = 8 };
+typedef struct {
+    int kind;             /* TMST_ROW_* */
+    int number;           /* P1 = 1 ..; EXTRA 1 .. */
+    uint16_t button;      /* the pad bit that picks it (0x8000 square ... 0x0800 R1) */
+    unsigned costume;     /* the game's: 0 punch, 1 kick, 2 third */
+    int variant;          /* TTT1 model 0..4, -1 the PS1 model (T3) or a guest's */
+    int skin;             /* EXTRA: the gallery's skin, else -1 */
+    int plain;            /* a native without TTT1 models: "P1" */
+    int t3;               /* a stock fighter's Tekken 3 costume on its TTT1 model: "T3 P<t3>", else 0 */
+    int shown;            /* the number in its name ("TTT P<shown>") */
+} TmstSkinRow;
+
+/* What a fighter has, read from the game and the Expanded. */
+typedef struct {
+    unsigned id;          /* the game's character ID */
+    int guest;            /* a TTT1 guest (ID 23 ..) */
+    int third_unlocked;   /* its bit in 0x80097EF4 (a native) */
+    int rp_model;         /* tekken3_ttt1_native_rp_model: R1 is its third */
+    unsigned variants;    /* a native: bit v, its TTT1 model v imported */
+    unsigned char same[5]; /* a native: 1 + the earlier variant whose model and textures variant v's are, 0
+                            * none (Mokujin's RK and Start: his LK and RP); left out where that one is shown */
+    unsigned guest_files; /* a guest: bit c, its costume c's files */
+    int start_busy;       /* Team Battle, Tekken Ball: Start is no pick */
+    int extras;           /* the fighter's skins (a native) */
+    int extra_skin[TMST_SKIN_EXTRAS_MAX];        /* each one's T3_SKIN_* */
+    uint16_t extra_button[TMST_SKIN_EXTRAS_MAX]; /* the key of the costume it is drawn over */
+} TmstSkinFacts;
+
+enum { TMST_MOKUJIN = 15, TMST_GON = 17, TMST_ANNA = 18, TMST_DRB = 19, TMST_NATIVES = 21 };
+
+/* The rows of a fighter, up to `max`; returns how many. */
+int tmst_skin_rows(const TmstSkinFacts *f, TmstSkinRow *rows, int max);
+/* "TTT P4", "P1", "EXTRA 2". */
+void tmst_skin_row_label(const TmstSkinRow *r, char *out, unsigned size);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -10,7 +10,7 @@ static unsigned key_costume(int key) { return key == TMST_KEY_CROSS || key == TM
 static int has_v(TmstHasVariant has, void *ctx, int v) { return v >= 0 && has && has((unsigned)v, ctx); }
 
 TmstCostume tmst_costume_native(int key, const char *who, TmstHasVariant has, void *ctx, int third_unlocked) {
-    TmstCostume c = {-1, 0};
+    TmstCostume c = {-1, 0, 0, -1};
     if (key < 0 || key >= TMST_KEYS) key = TMST_KEY_SQUARE;
     if (!who) who = "";
     if (!strcmp(who, "tiger")) {
@@ -42,7 +42,55 @@ TmstCostume tmst_costume_native(int key, const char *who, TmstHasVariant has, vo
 }
 
 TmstCostume tmst_costume_guest(int key, unsigned have) {
-    TmstCostume c = {-1, key_costume(key)};
+    TmstCostume c = {-1, key_costume(key), 0, -1};
     if (c.costume == 1 && !(have & 2)) c.costume = 0;
+    return c;
+}
+
+/* The opponent's T3 Pk on its PS1 model. */
+static TmstCostume t3(int number, const char *who, int third_unlocked) {
+    TmstCostume c = {-1, 0, 1, -1};
+    unsigned costume = number >= 1 && number <= 3 ? (unsigned)number - 1 : 0;
+    if (costume == 2 && !third_unlocked) costume = 0;
+    if (!strcmp(who, "tiger")) costume = 2;
+    else if (!strcmp(who, "panda")) costume = 1;
+    else if (!strcmp(who, "kuma") && costume == 1) costume = 0;   /* his kick costume is Panda */
+    else if (!strcmp(who, "eddy") && costume == 2) costume = 0;   /* his third is Tiger */
+    c.costume = costume;
+    return c;
+}
+
+TmstCostume tmst_costume_native_cat(int cat, int number, const char *who, TmstHasVariant has, void *ctx,
+                                    int third_unlocked, int extras, unsigned draw) {
+    if (!who) who = "";
+    if (cat == TMST_CAT_EXTRA) {
+        if (extras > 0) { TmstCostume c = {-1, 0, 0, (int)(draw % (unsigned)extras)}; return c; }
+        return t3(1, who, third_unlocked);
+    }
+    if (cat != TMST_CAT_TTT) return t3(number, who, third_unlocked);
+    int v = number >= 1 && number <= 5 ? number - 1 : LP;
+    if (!strcmp(who, "tiger") || !strcmp(who, "panda")) {
+        TmstCostume c = tmst_costume_native(v, who, has, ctx, third_unlocked);
+        if (c.variant < 0) c.ps1 = 1;
+        c.extra = -1;
+        return c;
+    }
+    int own = has_v(has, ctx, v);
+    if (!strcmp(who, "kuma") && (v == LK || v == RK)) own = 0;   /* Panda's models */
+    if (!strcmp(who, "eddy") && v == START) own = 0;               /* Tiger's */
+    if (own) { TmstCostume c = {v, variant_costume(v), 0, -1}; return c; }
+    return t3((int)variant_costume(v) + 1, who, third_unlocked);
+}
+
+TmstCostume tmst_costume_guest_cat(int cat, int number, unsigned have, int extras, unsigned draw) {
+    TmstCostume c = {-1, 0, 0, -1};
+    if (cat == TMST_CAT_EXTRA) {
+        if (extras > 0) c.extra = (int)(draw % (unsigned)extras);
+        return c;
+    }
+    unsigned costume = cat == TMST_CAT_TTT ? variant_costume(number >= 1 && number <= 5 ? number - 1 : LP)
+                                           : number >= 1 && number <= 3 ? (unsigned)number - 1 : 0;
+    if (costume && !(have >> costume & 1)) costume = 0;
+    c.costume = costume;
     return c;
 }

@@ -1,0 +1,37 @@
+/* tests/test_skins.py: src/skins/tmst_skins_rows.c built alone.
+ *   rows <id> <guest> <third> <rp> <variants> <guest_files> <start_busy> [same]
+ * same: five digits, 1 + the earlier variant each variant's files are (0 none);
+ * extras: skin:button pairs ("0:4000,3:8000"), the fighter's skins.
+ * prints one line per row: label button costume variant. */
+#include "tmst_skins_rows.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int main(int argc, char **argv) {
+    if (argc >= 9 && argc <= 11 && !strcmp(argv[1], "rows")) {
+        TmstSkinFacts f;
+        memset(&f, 0, sizeof f);
+        f.id = (unsigned)atoi(argv[2]); f.guest = atoi(argv[3]); f.third_unlocked = atoi(argv[4]);
+        f.rp_model = atoi(argv[5]); f.variants = (unsigned)strtoul(argv[6], NULL, 0);
+        f.guest_files = (unsigned)strtoul(argv[7], NULL, 0); f.start_busy = atoi(argv[8]);
+        for (int v = 0; argc >= 10 && v < 5 && argv[9][v]; v++) f.same[v] = (unsigned char)(argv[9][v] - '0');
+        for (const char *p = argc == 11 ? argv[10] : ""; *p && f.extras < TMST_SKIN_EXTRAS_MAX;) {
+            int skin; unsigned button, used = 0;
+            if (sscanf(p, "%d:%x%n", &skin, &button, &used) != 2) break;
+            f.extra_skin[f.extras] = skin; f.extra_button[f.extras++] = (uint16_t)button;
+            p += used;
+            if (*p == ',') p++;
+        }
+        TmstSkinRow rows[TMST_SKIN_ROWS_MAX];
+        int n = tmst_skin_rows(&f, rows, TMST_SKIN_ROWS_MAX);
+        for (int i = 0; i < n; i++) {
+            char label[16];
+            tmst_skin_row_label(&rows[i], label, sizeof label);
+            printf("%s %04X %u %d %d\n", label, rows[i].button, rows[i].costume, rows[i].variant, rows[i].skin);
+        }
+        return 0;
+    }
+    fprintf(stderr, "usage: rows id guest third rp variants guest_files start_busy\n");
+    return 2;
+}

@@ -12,8 +12,13 @@ extern "C" {
 #endif
 
 typedef uint16_t (*TmstInputFilter)(int player, uint16_t buttons);
-/* Up to 6 filters, run in the order added. */
+/* Up to 6 filters, run by their order (lower first), those of one order in
+ * the order added. tmst_input_add_filter: TMST_INPUT_ORDER_DEFAULT. */
+enum { TMST_INPUT_ORDER_ROUTING = 20,    /* VS Mode+: player 1's pad playing player 2 */
+       TMST_INPUT_ORDER_PICKS = 40,      /* the Skin Selector: the grid's picks, seen per slot */
+       TMST_INPUT_ORDER_DEFAULT = 50 };
 int tmst_input_add_filter(TmstInputFilter filter);
+int tmst_input_add_filter_at(TmstInputFilter filter, int order);
 /* The whole chain for `player` (ours, then the Expanded's), as the runtime
  * runs it for a pad it reads: for buttons handed to a slot without a pad
  * (tmst_compat_pad_set), which the runtime never filters. */

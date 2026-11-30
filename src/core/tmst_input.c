@@ -3,14 +3,18 @@
 
 enum { MAX_FILTERS = 6 };
 static TmstInputFilter filters[MAX_FILTERS];
+static int orders[MAX_FILTERS];
 static int count;
 
-int tmst_input_add_filter(TmstInputFilter f) {
+int tmst_input_add_filter_at(TmstInputFilter f, int order) {
     for (int i = 0; i < count; i++) if (filters[i] == f) return 1;
     if (!f || count >= MAX_FILTERS) return 0;
-    filters[count++] = f;
+    int at = count;
+    while (at > 0 && orders[at - 1] > order) { filters[at] = filters[at - 1]; orders[at] = orders[at - 1]; at--; }
+    filters[at] = f; orders[at] = order; count++;
     return 1;
 }
+int tmst_input_add_filter(TmstInputFilter f) { return tmst_input_add_filter_at(f, TMST_INPUT_ORDER_DEFAULT); }
 
 extern uint16_t __tmst_chain_tekken3_outfits_input(int player, uint16_t buttons);
 #ifdef TMST_BRIDGE_tekken3_outfits_input

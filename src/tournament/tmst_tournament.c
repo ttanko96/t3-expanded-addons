@@ -50,6 +50,7 @@
 #include "tmst_tournament_options.h"
 #include "tmst_tournament_cine.h"
 #include "tmst_tournament_costume.h"
+#include "tmst_costume.h"
 #include "tmst_files.h"
 #include "cpu_state.h"
 #include "mod_plugins.h"
@@ -441,13 +442,40 @@ static int player_key(void) {
 static int native_has(unsigned v, void *ctx) {
     return tekken3_ttt1_native_variant_file && tekken3_ttt1_native_variant_file(*(const unsigned *)ctx, v);
 }
-/* An opponent's TTT1 model (a native's; -1 none) and game costume. */
-static TmstCostume opponent_costume(const Fighter *f) {
+/* An opponent's skins (the Skin Selector's EXTRA, F5): the Expanded's of its
+ * ID, none for Panda and Tiger (fighters of their own here). */
+static int opponent_extras(const Fighter *f, int *skins, unsigned *costumes) {
+    if (f->id >= STOCK || !strcmp(f->key, "panda") || !strcmp(f->key, "tiger")) return 0;
+    return tmst_skins_extras(f->id, skins, costumes, 8);
+}
+/* An opponent's TTT1 model (a native's; -1 none) and game costume; *skin
+ * (may be NULL) its skin, -1 none. */
+static TmstCostume opponent_costume_skin(const Fighter *f, int *skin) {
     unsigned id = f->id;
+    if (skin) *skin = -1;
+    /* The Skin Selector on: the player's category (the panel's row), not the key. */
+    int cat, number;
+    if (tmst_skins_on() && tmst_skins_choice(0, mt.pick >> 2, &cat, &number)) {
+        if (id < STOCK) {
+            int skins[8]; unsigned costumes[8];
+            int extras = cat == TMST_CAT_EXTRA ? opponent_extras(f, skins, costumes) : 0;
+            /* the draw kept for the match: one extra a fighter and match */
+            unsigned draw = ((unsigned)(mt.match + 1) * 2654435761u) ^ (id * 40503u);
+            TmstCostume c = tmst_costume_native_cat(cat, number, f->key, native_has, &id,
+                                                    (int)(psx_mod_read_word(THIRD_COSTUMES) >> id & 1), extras, draw >> 8);
+            if (c.extra >= 0 && c.extra < extras) {          /* its skin, over its costume, on the PS1 model */
+                c.costume = costumes[c.extra]; c.ps1 = 1;
+                if (skin) *skin = skins[c.extra];
+            }
+            return c;
+        }
+        return tmst_costume_guest_cat(cat, number, tekken3_guest_costume_files ? tekken3_guest_costume_files(id) : 1u, 0, id);
+    }
     if (id < STOCK)
         return tmst_costume_native(player_key(), f->key, native_has, &id, (int)(psx_mod_read_word(THIRD_COSTUMES) >> id & 1));
     return tmst_costume_guest(player_key(), tekken3_guest_costume_files ? tekken3_guest_costume_files(id) : 1u);
 }
+static TmstCostume opponent_costume(const Fighter *f) { return opponent_costume_skin(f, NULL); }
 static unsigned member_costume(const Fighter *f) { return opponent_costume(f).costume; }
 /* The member due: the first, or (a team of two) the next once one is lost. */
 static int member_due(void) {
@@ -477,6 +505,18 @@ static int due_stage(const Fighter *f, int *stage, int *school) {
 }
 static int in_match(void) {
     return on && mt.flow == FLOW_MATCH && mt.opponent >= 0 && psx_mod_read_word(MODE) == TEAM_BATTLE;
+}
+/* tmst_core.h: the skin the match's opponent `id` wears (the player's EXTRA). */
+int tmst_tournament_skin(unsigned id) {
+    if (!in_match()) return -1;
+    for (int i = 0; i < team_size(); i++) {
+        const Fighter *f = member_fighter(i);
+        if (f->id != id) continue;
+        int skin;
+        opponent_costume_skin(f, &skin);
+        return skin;
+    }
+    return -1;
 }
 /* Tekken 3's Arcade piece for its Console XA "xa-NN" (issue #9): the game's
  * music table (0x80024FD0, 32 entries of two bytes: Console, Arcade; 0x80 a
@@ -966,25 +1006,21 @@ static int cpu_variant(unsigned slot, unsigned id, unsigned costume) {
     const Fighter *f = cpu_member(slot, id);
     if (!f) return -2;
     TmstCostume c = opponent_costume(f);
-    if (c.variant < 0 || (costume & 3) != c.costume) return -2;
+    if ((costume & 3) != c.costume) return -2;
+    if (c.ps1) { costume_told(f, "PS1 model, costume", (int)c.costume); return -1; }   /* the Skin Selector's T3 */
+    if (c.variant < 0) return -2;
     costume_told(f, "TTT1 model", c.variant);
     return c.variant;
 }
-extern int __real_tekken3_native_model_variant(unsigned slot, unsigned id, unsigned costume);
-int __wrap_tekken3_native_model_variant(unsigned slot, unsigned id, unsigned costume) {
-    int v = cpu_variant(slot, id, costume);
-    return v >= 0 ? v : __real_tekken3_native_model_variant(slot, id, costume);
-}
-extern int __real_tekken3_cpu_native_variant(unsigned slot, unsigned id, unsigned costume);
-int __wrap_tekken3_cpu_native_variant(unsigned slot, unsigned id, unsigned costume) {
-    int v = cpu_variant(slot, id, costume);
-    return v >= 0 ? v : __real_tekken3_cpu_native_variant(slot, id, costume);
-}
-extern int __real_tekken3_cpu_guest_costume(unsigned slot, unsigned id, unsigned have);
-int __wrap_tekken3_cpu_guest_costume(unsigned slot, unsigned id, unsigned have) {
+/* Asked by the core (src/core/tmst_costume.c, which wraps the Expanded's three). */
+static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
+    if (kind != TMST_MODEL_CPU_GUEST) {
+        int v = cpu_variant(slot, id, value);
+        return v == -2 ? TMST_MODEL_PASS : v;
+    }
     const Fighter *f = cpu_member(slot, id);
-    if (!f || id < STOCK) return __real_tekken3_cpu_guest_costume(slot, id, have);
-    unsigned c = tmst_costume_guest(player_key(), have).costume;
+    if (!f || id < STOCK) return TMST_MODEL_PASS;
+    unsigned c = tmst_costume_guest(player_key(), value).costume;
     costume_told(f, "costume", (int)c);
     return (int)c;
 }
@@ -2385,12 +2421,24 @@ static void activate(void) {
     if (menu_row < 0) tmst_log("tournament: no main-menu row (no room)");
     tmst_menu_set_colour(menu_row, 0xE8C030);                  /* old gold */
     tmst_input_add_filter(input);
+#if TMST_HAS_CPU_COSTUME
+    tmst_costume_add_hook(model_hook);
+#endif
     tmst_spu_add_mixer(intro_mix);
     tmst_music_add_hook(music);
     tmst_jukebox_player_on("Tournament Mode");       /* its pieces with the Jukebox off too (issue #9.2) */
     tmst_overlay_set_prims(tournament_prims);
     tmst_overlay_prepare();
     tmst_overlay_set_visitor(grid_visitor);
+}
+
+/* tmst_core.h: for the Skin Selector, which leaves the tournament's screens
+ * alone but its grid. */
+int tmst_tournament_allowed(unsigned id) { return !on || allowed_id(tm.tourney, id); }
+int tmst_tournament_grid_state(void) {
+    if (!on) return -1;
+    if (tm.active && tm.view == VIEW_GRID && mt.flow != FLOW_BETWEEN && !tm.exiting && !release_wait) return 1;
+    return tm.active || mt.flow != FLOW_NONE || release_wait ? 0 : -1;
 }
 
 PSX_MOD_CONSTRUCTOR(tmst_register_tournament) {

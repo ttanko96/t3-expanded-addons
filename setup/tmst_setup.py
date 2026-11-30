@@ -607,6 +607,32 @@ def tekken3_portraits() -> None:
     save_stamp('tekken3-portraits', {'stamp': want, 'files': names})
 
 
+def tekken3_models() -> None:
+    """The Skin Selector's preview models (tools/t3_models.py: Gon, Dr. B, the skins' costumes),
+    from the Tekken 3 disc the Expanded runs (game.toml): again when the disc or
+    the tool's VERSION changed or a file is gone. Without them the panel shows
+    those two fighters' rows alone."""
+    sys.path.insert(0, str(ADDON / 'tools'))
+    from disc_image import DiscError
+    import t3_models as models
+    disc = models.find_disc(ROOT)
+    if not disc:
+        log('Tekken 3 models: no Tekken 3 disc in game.toml, skipped')
+        return
+    want = {'version': models.VERSION, 'disc': {'path': str(disc), **file_stamp(disc)}}
+    have = stamp('tekken3-models')
+    out = ROOT / models.OUT
+    if have.get('stamp') == want and all((out / n).is_file() for n in have.get('files', [])):
+        return
+    log('Tekken 3 models: taking them from the disc')
+    try:
+        names = models.convert(disc, out, say=log)
+    except (DiscError, OSError, ValueError) as error:
+        log(f'Tekken 3 models: {error}; left out')
+        return
+    save_stamp('tekken3-models', {'stamp': want, 'files': names})
+
+
 def jukebox_titles() -> None:
     """The Jukebox's title lists (tools/jukebox_titles.py): every run, since
     it adds lines for music that came since, and makes a list it wrote and
@@ -619,7 +645,7 @@ def jukebox_titles() -> None:
 STEPS: list = [python_packages, tekken2_disc, tekken1_disc, tekken2_music, tekken1_music, tekken2_stages,
                tekken2_remake_pictures, tekken2_remake_stages, tekken2_performance_stages, tekken1_stages, ttt_ps2_music, ttt_arcade_music, tekken5dr_music,
                jukebox_titles,   # the music first: the titles list it
-               tekken3_portraits]
+               tekken3_portraits, tekken3_models]
 
 
 def main() -> int:

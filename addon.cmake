@@ -28,6 +28,7 @@ set(TMST_SOURCES
     src/core/tmst_camera.c
     src/core/tmst_png.c
     src/core/tmst_files.c
+    src/core/tmst_costume.c
     src/compat/tmst_compat.c
     src/compat/tmst_game_options.c
     src/jukebox/tmst_jukebox.c
@@ -57,6 +58,10 @@ set(TMST_SOURCES
     src/tekken2/tmst_tekken2_bighead.c
     src/tekken1/tmst_tekken1.c
     src/tekken1/tmst_tekken1_stages.c
+    src/skins/tmst_skins_rows.c
+    src/skins/tmst_skins_preview.c
+    src/skins/tmst_mips.c
+    src/skins/tmst_skins.c
 )
 set(TMST_INCLUDE_DIRS
     src/core
@@ -78,9 +83,12 @@ set(TMST_WRAPS
     "tekken3_ttt1_wolf_after_actor|src/compat/tmst_compat.c|UNKNOWN_WOLF"
     "tekken3_ttt1_wolf_high_vram_used|src/compat/tmst_compat.c|UNKNOWN_WOLF"
     "tekken3_cine_pending|src/compat/tmst_compat.c|WOLF_CINE"
-    "tekken3_native_model_variant|src/tournament/tmst_tournament.c|CPU_COSTUME"
-    "tekken3_cpu_native_variant|src/tournament/tmst_tournament.c|CPU_COSTUME"
-    "tekken3_cpu_guest_costume|src/tournament/tmst_tournament.c|CPU_COSTUME"
+    "tekken3_outfits_open|src/skins/tmst_skins.c"
+    "tekken3_outfits_skin_enabled|src/skins/tmst_skins.c"
+    "tekken3_outfits_view|src/skins/tmst_skins.c"
+    "tekken3_native_model_variant|src/core/tmst_costume.c|CPU_COSTUME"
+    "tekken3_cpu_native_variant|src/core/tmst_costume.c|CPU_COSTUME"
+    "tekken3_cpu_guest_costume|src/core/tmst_costume.c|CPU_COSTUME"
     "tekken3_stage_source|src/tekken2/tmst_tekken2_stages.c|STAGE_ENGINE"
     "tekken3_stage_ttt_stage|src/tekken2/tmst_tekken2_stages.c|STAGE_ENGINE"
     "tekken3_stage_select_fight|src/tekken2/tmst_tekken2_stages.c|STAGE_ENGINE"
@@ -151,6 +159,7 @@ set(TMST_PACKAGES
     tmst.vs-plus
     tmst.tekken2
     tmst.tekken1
+    tmst.ui.skin-selector
 )
 
 # Folders the setup makes, staged beside the game at each build, each
@@ -167,6 +176,7 @@ set(TMST_STAGED
     "data/tournament|mods/tmst-data/data/tournament"
     "data/photo|mods/tmst-data/data/photo"
     "workspace/jukebox|mods/tmst-data/workspace/jukebox"
+    "workspace/skins/t3-models|mods/tmst-data/workspace/skins/t3-models"
 )
 
 # Python steps run after the Expanded's setup (setup/tmst_setup.py).

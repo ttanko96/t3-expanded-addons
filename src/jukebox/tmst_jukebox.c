@@ -1456,6 +1456,9 @@ void tmst_jukebox_player_on(const char *who) {
     player_hooks();
     tmst_log("jukebox: its player on for %s (the stage's and the tournament's pieces)", who);
 }
+/* tmst_core.h: the Jukebox holds the Team Battle grid (from its menu row to
+ * its way out), for the Skin Selector, which leaves it alone. */
+int tmst_jukebox_screen(void) { return on && (jb.pending || jb.active || release_wait); }
 void tmst_jukebox_player_tick(void) {
     if (hooked && !on) fight_screens(psx_mod_read_word(SCREEN));
 }

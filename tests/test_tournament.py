@@ -588,6 +588,51 @@ class TournamentTest(unittest.TestCase):
         self.assertEqual(self.costume('guest', 1, 1), (-1, 0))                   # no second costume
         self.assertEqual(self.costume('guest', 3, 7), (-1, 1))
 
+    # ---- with the Skin Selector: the player's category (tmst_costume_*_cat) ----
+    CAT_T3, CAT_TTT, CAT_EXTRA = 0, 1, 2   # tmst_tournament_costume.h TMST_CAT_*
+
+    def cat(self, *args):
+        r = subprocess.run([str(self.exe), 'catcostume', *map(str, args)], capture_output=True, text=True)
+        return tuple(map(int, r.stdout.split()))
+
+    def test_category_t3(self):
+        # T3 Pk: the PS1 model in costume k - 1; P3 without the third: P1
+        self.assertEqual([self.cat('native', self.CAT_T3, k, 'law', 0x1f, 1, 0, 0) for k in (1, 2, 3)],
+                         [(-1, 0, 1, -1), (-1, 1, 1, -1), (-1, 2, 1, -1)])
+        self.assertEqual(self.cat('native', self.CAT_T3, 3, 'law', 0x1f, 0, 0, 0), (-1, 0, 1, -1))
+        # Kuma's P2 is Panda, Eddy's P3 Tiger: their P1; Panda P2, Tiger P3 always
+        self.assertEqual(self.cat('native', self.CAT_T3, 2, 'kuma', 0, 0, 0, 0), (-1, 0, 1, -1))
+        self.assertEqual(self.cat('native', self.CAT_T3, 3, 'eddy', 0, 1, 0, 0), (-1, 0, 1, -1))
+        self.assertEqual(self.cat('native', self.CAT_T3, 1, 'panda', 0, 0, 0, 0), (-1, 1, 1, -1))
+        self.assertEqual(self.cat('native', self.CAT_T3, 1, 'tiger', 0, 0, 0, 0), (-1, 2, 1, -1))
+
+    def test_category_ttt(self):
+        self.assertEqual([self.cat('native', self.CAT_TTT, k, 'law', 0x1f, 0, 0, 0)[:3] for k in range(1, 6)],
+                         [(0, 0, 0), (1, 1, 0), (2, 0, 0), (3, 1, 0), (4, 2, 0)])
+        # no such model: its T3 equivalent (LK P2, RP P1, Start P3 or P1)
+        self.assertEqual(self.cat('native', self.CAT_TTT, 2, 'law', 0x1d, 0, 0, 0), (-1, 1, 1, -1))
+        self.assertEqual(self.cat('native', self.CAT_TTT, 3, 'law', 0x1b, 0, 0, 0), (-1, 0, 1, -1))
+        self.assertEqual(self.cat('native', self.CAT_TTT, 5, 'law', 0x0f, 1, 0, 0), (-1, 2, 1, -1))
+        self.assertEqual(self.cat('native', self.CAT_TTT, 5, 'law', 0x0f, 0, 0, 0), (-1, 0, 1, -1))
+        # Gon / Dr. B (no models): T3
+        self.assertEqual(self.cat('native', self.CAT_TTT, 2, 'gon', 0, 0, 0, 0), (-1, 1, 1, -1))
+        # Kuma's LK is Panda's: his T3 P2, which is Panda too: his P1; Eddy's Start is Tiger's
+        self.assertEqual(self.cat('native', self.CAT_TTT, 2, 'kuma', 0x1f, 0, 0, 0), (-1, 0, 1, -1))
+        self.assertEqual(self.cat('native', self.CAT_TTT, 5, 'eddy', 0x1f, 1, 0, 0), (-1, 0, 1, -1))
+        self.assertEqual(self.cat('native', self.CAT_TTT, 1, 'panda', 0x1f, 0, 0, 0), (1, 1, 0, -1))
+        self.assertEqual(self.cat('native', self.CAT_TTT, 1, 'tiger', 0, 0, 0, 0), (-1, 2, 1, -1))
+
+    def test_category_extra(self):
+        self.assertEqual(self.cat('native', self.CAT_EXTRA, 1, 'nina', 0x1f, 0, 3, 7), (-1, 0, 0, 1))
+        self.assertEqual(self.cat('native', self.CAT_EXTRA, 1, 'law', 0x1f, 0, 0, 7), (-1, 0, 1, -1))
+        self.assertEqual(self.cat('guest', self.CAT_EXTRA, 1, 3, 0, 5), (-1, 0, 0, -1))
+
+    def test_category_guest(self):
+        self.assertEqual([self.cat('guest', self.CAT_T3, k, 7, 0, 0)[1] for k in (1, 2, 3)], [0, 1, 2])
+        self.assertEqual([self.cat('guest', self.CAT_TTT, k, 7, 0, 0)[1] for k in range(1, 6)], [0, 1, 0, 1, 2])
+        self.assertEqual(self.cat('guest', self.CAT_TTT, 2, 1, 0, 0)[1], 0)          # no second costume
+        self.assertEqual(self.cat('guest', self.CAT_T3, 3, 3, 0, 0)[1], 0)           # no third
+
     def test_intro_joint_flip(self):
         # a clip flipping a joint to its other triple (TTT1's Unknown 772 at
         # its frame 5, played at 15 %; 769 from its frame 45, blended into):

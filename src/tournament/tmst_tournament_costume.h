@@ -23,7 +23,12 @@ extern "C" {
 enum { TMST_KEY_SQUARE, TMST_KEY_CROSS, TMST_KEY_TRIANGLE, TMST_KEY_CIRCLE, TMST_KEY_R1, TMST_KEYS };
 /* variant: the TTT1 model (0..4), -1 none (the Expanded's own choice);
  * costume: the game's (0 punch, 1 kick, 2 third). */
-typedef struct { int variant; unsigned costume; } TmstCostume;
+typedef struct {
+    int variant;          /* the TTT1 model 0..4, -1 none */
+    unsigned costume;     /* the game's */
+    int ps1;              /* the PS1 model, whatever the Expanded would draw (the Skin Selector's T3 rows) */
+    int extra;            /* the Skin Selector's EXTRA: the opponent's extra skin (its index), -1 none */
+} TmstCostume;
 /* Whether the native has its TTT1 model `variant` (its file imported). */
 typedef int (*TmstHasVariant)(unsigned variant, void *ctx);
 
@@ -33,6 +38,25 @@ TmstCostume tmst_costume_native(int key, const char *who, TmstHasVariant has, vo
 /* A guest for the player's key; have: its costumes' files (bit 0 the
  * first, bit 1 the second, bit 2 the third). */
 TmstCostume tmst_costume_guest(int key, unsigned have);
+
+/* With the Skin Selector on (the user's request, 2026-11-29): the opponents
+ * wear the player's category, the row of the panel the player took
+ * (src/skins/tmst_skins_rows.h; cat TMST_CAT_*, number 1 ..):
+ *   T3 Pk   the opponent's T3 Pk, on its PS1 model (P3 without the third
+ *           unlocked: P1); Kuma's P2 is Panda and Eddy's P3 Tiger, fighters
+ *           of their own in a tournament: they keep their P1, Panda his P2,
+ *           Tiger his P3;
+ *   TTT Pk  the opponent's TTT model k (the cabinet's variant k - 1, its file
+ *           imported, the model the fighter's own: Kuma's LK / RK and Eddy's
+ *           Start are Panda's and Tiger's), else its T3 equivalent (LP, RP
+ *           P1; LK, RK P2; Start P3); Panda and Tiger as tmst_costume_native;
+ *   EXTRA   one of the opponent's `extras` (draw % extras), none: T3 P1.
+ * A guest: costume k - 1 (TTT by the variant's costume), P2 / P3 without
+ * their files P1; EXTRA as a native's. */
+enum { TMST_CAT_T3, TMST_CAT_TTT, TMST_CAT_EXTRA };
+TmstCostume tmst_costume_native_cat(int cat, int number, const char *who, TmstHasVariant has, void *ctx,
+                                    int third_unlocked, int extras, unsigned draw);
+TmstCostume tmst_costume_guest_cat(int cat, int number, unsigned have, int extras, unsigned draw);
 
 #ifdef __cplusplus
 }

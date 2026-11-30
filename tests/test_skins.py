@@ -1,0 +1,218 @@
+"""src/skins: the Skin Selector's rows of a fighter, built alone with the C
+compiler at hand (skipped without one) through tests/c/skins_main.c."""
+import os, shutil, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+ADDON = Path(__file__).resolve().parents[1]
+SQUARE, CROSS, CIRCLE, TRIANGLE, R1, START = '8000', '4000', '2000', '1000', '0800', '0008'
+
+
+def compiler():
+    for name in (os.environ.get('CC'), 'clang', 'gcc', 'cc'):
+        if name and shutil.which(name):
+            return shutil.which(name)
+    return None
+
+
+@unittest.skipUnless(compiler(), 'no C compiler')
+class SkinRowsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        src = ADDON / 'src/skins'
+        cls.exe = Path(cls.tmp.name) / 'skins.exe'
+        subprocess.run([compiler(), '-O2', '-Wall', '-Werror', '-I', str(src), str(ADDON / 'tests/c/skins_main.c'),
+                        str(src / 'tmst_skins_rows.c'), '-o', str(cls.exe)], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def rows(self, id, guest=0, third=0, rp=0, variants=0, files=0, busy=0, same='00000', extras='', skins=False):
+        out = subprocess.run([str(self.exe), 'rows', *map(str, (id, guest, third, rp, variants, files, busy, same)),
+                              *([extras] if extras else [])],
+                             check=True, capture_output=True, text=True).stdout.splitlines()
+        rows = [tuple(line.rsplit(' ', 4)) for line in out]
+        return rows if skins else [r[:4] for r in rows]
+
+    def test_native_without_ttt1(self):
+        # Paul without the import: the game's two costumes; the third on Start once unlocked.
+        self.assertEqual(self.rows(0), [('P1', SQUARE, '0', '-1'), ('P2', CROSS, '1', '-1')])
+        self.assertEqual(self.rows(0, third=1)[-1], ('P3', START, '2', '-1'))
+        # Team Battle: Start keeps its job, triangle takes the third.
+        self.assertEqual(self.rows(0, third=1, busy=1)[-1], ('P3', TRIANGLE, '2', '-1'))
+
+    def test_native_on_ttt1_models(self):
+        # Tekken 3's costumes (RP, RK, Start) first as T3 P1..P3, then TTT1's (LP, LK); each keeps its variant
+        rows = self.rows(9, third=1, rp=1, variants=0x1f)
+        self.assertEqual(rows, [('T3 P1', TRIANGLE, '0', '2'), ('T3 P2', CIRCLE, '1', '3'), ('T3 P3', R1, '2', '4'),
+                                ('TTT P1', SQUARE, '0', '0'), ('TTT P2', CROSS, '1', '1')])
+        # The third locked: no T3 P3 (Start would be the punch costume).
+        labels = [r[0] for r in self.rows(9, rp=1, variants=0x1f)]
+        self.assertEqual(labels, ['T3 P1', 'T3 P2', 'TTT P1', 'TTT P2'])
+
+    def test_anna_and_mokujin(self):
+        # their Tekken 3 costumes are LP and LK (Anna's third RP); TTT1's after
+        self.assertEqual([(r[0], r[3]) for r in self.rows(18, rp=1, variants=0x0f)],
+                         [('T3 P1', '0'), ('T3 P2', '1'), ('T3 P3', '2'), ('TTT P1', '3')])
+        self.assertEqual([(r[0], r[3]) for r in self.rows(15, rp=1, variants=0x0f)],
+                         [('T3 P1', '0'), ('T3 P2', '1'), ('TTT P1', '2'), ('TTT P2', '3')])
+
+    def test_a_variant_twice_is_one_row(self):
+        # Mokujin's RK and Start are his LK and RP again (their files the same): his TTT P1 alone
+        self.assertEqual([(r[0], r[3]) for r in self.rows(15, third=1, rp=1, variants=0x1f, same='00023')],
+                         [('T3 P1', '0'), ('T3 P2', '1'), ('TTT P1', '2')])
+        # without the RP model the Start variant is no repeat of a row shown: it stays
+        self.assertEqual([(r[0], r[3]) for r in self.rows(15, third=1, variants=0x1f, same='00023')],
+                         [('T3 P1', '0'), ('T3 P2', '1'), ('TTT P1', '4')])
+
+    def test_extras(self):
+        # the Expanded's skins after the other rows, on their costume's key (Nina's White Satin: kick)
+        rows = self.rows(5, rp=1, variants=0x0f, extras='0:4000', skins=True)
+        self.assertEqual(rows[-1], ('EXTRA 1', CROSS, '1', '-1', '0'))
+        self.assertEqual([r[0] for r in rows], ['T3 P1', 'T3 P2', 'TTT P1', 'TTT P2', 'EXTRA 1'])
+        # without the import too, numbered from 1
+        self.assertEqual([r[0] for r in self.rows(7, extras='1:8000,1:4000')], ['P1', 'P2', 'EXTRA 1', 'EXTRA 2'])
+
+    def test_gon_and_drb(self):
+        self.assertEqual([r[0] for r in self.rows(17)], ['T3 P1', 'T3 P2'])
+        self.assertEqual([r[0] for r in self.rows(19, third=1)], ['T3 P1', 'T3 P2', 'T3 P3'])
+
+    def test_guest(self):
+        self.assertEqual(self.rows(30, guest=1, files=1), [('TTT P1', SQUARE, '0', '-1')])
+        self.assertEqual([r[0] for r in self.rows(30, guest=1, files=7)], ['TTT P1', 'TTT P2', 'TTT P3'])
+        # Team Battle, Tekken Ball: the third on triangle
+        self.assertEqual(self.rows(30, guest=1, files=7, busy=1)[-1], ('TTT P3', TRIANGLE, '2', '-1'))
+        # a guest without its second costume (Tetsujin): its third named TTT P2
+        self.assertEqual([(r[0], r[2]) for r in self.rows(30, guest=1, files=5)], [('TTT P1', '0'), ('TTT P2', '2')])
+
+    def test_out_of_roster(self):
+        self.assertEqual(self.rows(22), [])
+
+
+EXPANDED = ADDON.parents[1]
+TTT1 = EXPANDED / 'build-release/mods/ttt1'
+EXE = EXPANDED / 'disc/SLUS_004.02'
+
+
+@unittest.skipUnless(compiler() and EXE.is_file() and (TTT1 / 'Jin-TTT1-idle.poses').is_file(),
+                     'no compiler, disc or TTT1 import')
+class PreviewTest(unittest.TestCase):
+    """The 3D preview (tmst_skins_preview.c) on the player's own data (game data: skipped without it)."""
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        src = ADDON / 'src/skins'
+        cls.exe = Path(cls.tmp.name) / 'preview.exe'
+        # the Expanded's skin matching (gpu_hd_texture_match.h) beside the add-on
+        subprocess.run([compiler(), '-O2', '-Wall', '-Werror', '-I', str(src), '-I', str(EXPANDED / 'psxrecomp/runtime/include'),
+                        str(ADDON / 'tests/c/preview_main.c'),
+                        str(src / 'tmst_skins_preview.c'), str(src / 'tmst_mips.c'), '-o', str(cls.exe), '-lm'], check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def draw(self, model, tim, start, idle, native):
+        out = Path(self.tmp.name) / 'p.raw'
+        r = subprocess.run([str(self.exe), 'preview', str(model), str(tim), str(start), str(TTT1 / f'{idle}-TTT1-idle.poses'),
+                            '0', str(native), str(EXE), '180', '300', str(out)], check=True, capture_output=True, text=True)
+        return tuple(map(int, r.stdout.split()))[:2]
+
+    def test_t3_costume_model(self):
+        # a T3 row's preview: the TTT1 model of the Tekken 3 costume (Jin's punch costume: RP, P3)
+        tris, opaque = self.draw(TTT1 / 'Jin-Native-TTT1-arcade-P3.3dm', TTT1 / 'Jin-Native-TTT1-arcade-P3.tim', 0, 'Jin', 0)
+        self.assertGreater(tris, 900)
+        self.assertGreater(opaque, 10000)
+
+    def test_ttt_model(self):
+        tris, opaque = self.draw(TTT1 / 'Jin-Native-TTT1-arcade-P1.3dm', TTT1 / 'Jin-Native-TTT1-arcade-P1.tim', 0, 'Jin', 0)
+        self.assertEqual(tris, 1242)
+        self.assertGreater(opaque, 12000)
+
+    def test_gon_and_drb_tekken3_models(self):
+        # their Tekken 3 models from the disc (tools/t3_models.py, the setup) in Paul's and Bryan's idle;
+        # Gon's first TIM has an empty picture block, which the reader steps over
+        t3 = ADDON / 'workspace/skins/t3-models'
+        if not (t3 / 'gon-p1.3dm').is_file():
+            self.skipTest('no Tekken 3 models (the setup takes them from the disc)')
+        for key, idle in (('gon', 'Paul'), ('drb', 'Bryan')):
+            for n in (1, 2):
+                tris, opaque = self.draw(t3 / f'{key}-p{n}.3dm', t3 / f'{key}-p{n}.arc', 48, idle, 1)
+                self.assertGreater(tris, 700, (key, n))
+                self.assertGreater(opaque, 5000, (key, n))
+
+    def test_skin_over_its_costume(self):
+        # an EXTRA's preview: the Expanded's skin pack over the PS1 costume it is drawn on, its tiles
+        # found as the renderer finds them (the band's pixels and palettes hashed)
+        t3, mods = ADDON / 'workspace/skins/t3-models', EXPANDED / 'build-release/mods'
+        cases = (('nina-p2', 'Nina', 'nina-white-satin', 'nina', 0), ('anna-p1', 'Anna', 'anna-jessica-rabbit', 'anna', 1))
+        for key, idle, pack, name, anna in cases:
+            if not (t3 / f'{key}.3dm').is_file() or not (mods / pack / f'{name}.rgba').is_file():
+                self.skipTest('no Tekken 3 models or skin packs')
+            out = Path(self.tmp.name) / 'p.raw'
+            r = subprocess.run([str(self.exe), 'preview', str(t3 / f'{key}.3dm'), str(t3 / f'{key}.arc'), '48',
+                                str(TTT1 / f'{idle}-TTT1-idle.poses'), '0', '1', str(EXE), '180', '300', str(out), '-0.9', '-',
+                                '33', str(mods / pack / 'mapping.bin'), str(mods / pack / f'{name}.rgba'), str(anna)],
+                               check=True, capture_output=True, text=True)
+            tris, opaque, frames, springs, skinned = map(int, r.stdout.split())
+            self.assertGreater(skinned, tris // 3, key)
+
+    def test_tekken3_own_stance(self):
+        # Gon's, Dr. B's and the skins' costumes in their own Tekken 3 stance (.t3m), posed in the sandbox
+        t3 = ADDON / 'workspace/skins/t3-models'
+        if not (t3 / 'drb-p1.t3m').is_file():
+            self.skipTest('no Tekken 3 models (the setup takes them from the disc)')
+        out = Path(self.tmp.name) / 'p.raw'
+        for key, frames in (('drb-p1', 70), ('gon-p1', 60), ('eddy-p1', 152)):
+            r = subprocess.run([str(self.exe), 'preview', str(t3 / f'{key}.3dm'), str(t3 / f'{key}.arc'), '48', str(t3 / f'{key}.t3m'),
+                                '10', '1', str(EXE), '160', '260', str(out), '-0.4'], check=True, capture_output=True, text=True)
+            tris, opaque, n, springs = map(int, r.stdout.split())
+            self.assertEqual(n, frames, key)
+            self.assertGreater(opaque, 3000, key)
+
+    def test_stance_chain(self):
+        # Eddy's stance as the fight plays it: the combat pack's first move and the two after it
+        out = Path(self.tmp.name) / 'p.raw'
+        r = subprocess.run([str(self.exe), 'preview', str(TTT1 / 'Eddy-Native-TTT1-arcade-P1.3dm'),
+                            str(TTT1 / 'Eddy-Native-TTT1-arcade-P1.tim'), '0', str(TTT1 / 'Eddy-TTT1-combat.jmv'), '60', '0',
+                            str(EXE), '150', '250', str(out), '-0.6', str(TTT1 / 'Eddy-Native-TTT1-arcade-P1.acc'), '33'],
+                           check=True, capture_output=True, text=True)
+        tris, opaque, frames, springs = map(int, r.stdout.split())
+        self.assertEqual(frames, 152)         # 38 + 76 + 38
+        self.assertEqual(springs, 3)          # his dreadlocks
+        self.assertGreater(opaque, 8000)
+
+
+@unittest.skipUnless(compiler() and EXE.is_file(), 'no compiler or disc')
+class T3PoseTest(unittest.TestCase):
+    """Tekken 3's own pose routines in the sandbox (tmst_mips.c), against the game: Jin's neutral
+    clip (TEKKEN3.BNS 146 at 0xEEA2, the clip his fight plays standing), frame 95, measured in the
+    fight 2026-11-30 (actor +0xF74): the legs' IK bones 12 and 15 bit for bit."""
+    def test_jin_neutral_frame_95(self):
+        sys.path.insert(0, str(ADDON / 'tools'))
+        import t3_portraits as p
+        import t3_models
+        from disc_image import open_disc
+        disc = p.find_disc(EXPANDED)
+        if not disc:
+            self.skipTest('no Tekken 3 disc')
+        with open_disc(disc) as d:
+            exe = d.read_file(p.EXE); bns = d.locate(p.BNS); sector, size = p.table(exe)[146]
+            bank = b''.join(d.read(bns[0] + sector + k) for k in range(-(-size // 2048)))[:size]
+        with tempfile.TemporaryDirectory() as tmp:
+            clip = Path(tmp) / 'jin.t3m'
+            clip.write_bytes(t3_models.clip_at(bank, 0xEEA2))
+            exe_path = Path(tmp) / 't3pose.exe'
+            subprocess.run([compiler(), '-O2', '-Wall', '-Werror', '-I', str(ADDON / 'src/skins'), str(ADDON / 'tests/c/t3pose_main.c'),
+                            str(ADDON / 'src/skins/tmst_mips.c'), '-o', str(exe_path)], check=True)
+            out = subprocess.run([str(exe_path), 't3pose', str(EXE), str(clip), '95'], check=True, capture_output=True,
+                                 text=True).stdout.splitlines()
+        bones = [tuple(map(int, line.split())) for line in out[1:19]]
+        self.assertEqual(bones[12], (3825, 814, 1235, -662, 3997, -587, -1324, 345, 3860))
+        self.assertEqual(bones[15], (3101, 2499, -986, -1952, 3119, 1792, 1844, -886, 3547))
+        self.assertEqual(bones[13], (2760, -3034, 0, 3034, 2760, 0, 0, 0, 4096))
+
+
+if __name__ == '__main__':
+    unittest.main()
