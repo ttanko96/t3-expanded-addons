@@ -38,6 +38,7 @@ enum { SCREEN = 0x800ae204, OPTIONS = 5, LEVEL = 0x800ec020, ENTRY = 0x800ead58,
        MOVE_SOUND = 0x546c, MOVED = 0x800dc890, PAD = 0x800adf00 };
 
 static uint32_t extra[ROWS_MAX], value_byte[ROWS_MAX];
+static char row_name[ROWS_MAX][32];
 static unsigned extras;
 static uint32_t all, window;             /* the whole list; the eleven the game sees */
 static unsigned top;                     /* the whole list's item at the window's top */
@@ -75,11 +76,17 @@ int tmst_game_options_add(const char *name, const char *const *labels, unsigned 
     psx_mod_write_word(row + 12, 1u | count << 8 | (default_value < count ? default_value : 0) << 24);
     psx_mod_write_word(row + 16, (modes & 0xffffu) << 16 | 2u);
     extra[extras] = row; value_byte[extras] = byte;
+    snprintf(row_name[extras], sizeof row_name[0], "%s", name);
     fprintf(stderr, "Game options: %s row added to GAME OPTION (%u values, TMST's room for %d)\n", name, count,
             ROWS_MAX);
     return (int)extras++;
 }
 
+/* A row by its name ("CPU COSTUME"): its index, -1 none (yet). */
+int tmst_game_options_find(const char *name) {
+    for (unsigned i = 0; name && i < extras; i++) if (!strcmp(row_name[i], name)) return (int)i;
+    return -1;
+}
 int tmst_game_options_value(int row) {
     if (row < 0 || (unsigned)row >= extras) return -1;
     return psx_mod_read_byte(value_byte[row]);
@@ -196,4 +203,7 @@ uint32_t __wrap_tekken3_game_options_arrows(uint32_t base, uint32_t bytes, uint3
     psx_mod_write_word(base, (uint32_t)p.words << 24 | (link & 0xffffff));
     return base & 0xffffff;
 }
+#else
+int tmst_game_options_find(const char *name) { (void)name; return -1; }
+int tmst_game_options_value(int row) { (void)row; return -1; }
 #endif

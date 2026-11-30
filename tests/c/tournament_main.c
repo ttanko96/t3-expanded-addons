@@ -146,6 +146,19 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+    /* catcostume native <cat> <number> <who> <models> <third> <extras> <draw>
+     * catcostume guest <cat> <number> <have> <extras> <draw>: "<variant> <costume> <ps1> <extra>" */
+    if (argc >= 8 && !strcmp(argv[1], "catcostume")) {
+        TmstCostume c;
+        if (!strcmp(argv[2], "native") && argc >= 10) {
+            unsigned models = (unsigned)strtoul(argv[6], NULL, 0);
+            c = tmst_costume_native_cat(atoi(argv[3]), atoi(argv[4]), argv[5], costume_has, &models, atoi(argv[7]),
+                                        atoi(argv[8]), (unsigned)atoi(argv[9]));
+        } else c = tmst_costume_guest_cat(atoi(argv[3]), atoi(argv[4]), (unsigned)strtoul(argv[5], NULL, 0),
+                                          atoi(argv[6]), (unsigned)atoi(argv[7]));
+        printf("%d %u %d %d\n", c.variant, c.costume, c.ps1, c.extra);
+        return 0;
+    }
     if (argc >= 5 && !strcmp(argv[1], "costume")) {
         TmstCostume c;
         if (!strcmp(argv[2], "native") && argc >= 7) {

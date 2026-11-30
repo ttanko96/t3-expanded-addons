@@ -57,6 +57,33 @@ int tmst_jukebox_lead_in(void);
  * with the fight's screens). */
 void tmst_jukebox_player_on(const char *who);
 void tmst_jukebox_player_tick(void);
+/* Tournament Mode (src/tournament/tmst_tournament.c), for the Skin Selector:
+ * 1 while the player picks a fighter on the tournament's grid, 0 while the
+ * tournament holds the screen otherwise (its list, its own picks between the
+ * matches, its way out), -1 when no tournament runs. */
+int tmst_tournament_grid_state(void);
+/* ... and whether fighter `id` takes part in the tournament being picked
+ * (the grid greys the others and refuses them). */
+int tmst_tournament_allowed(unsigned id);
+/* The Jukebox (src/jukebox/tmst_jukebox.c): nonzero while it holds the Team
+ * Battle grid as its own screen (the Skin Selector leaves it alone). */
+int tmst_jukebox_screen(void);
+/* GAME OPTION's mod rows (src/compat/tmst_game_options.c): a row by its name
+ * ("CPU COSTUME"), -1 none; its value, -1 none. */
+int tmst_game_options_find(const char *name);
+int tmst_game_options_value(int row);
+/* The Skin Selector (src/skins/tmst_skins.c): nonzero while it is on (its
+ * package's switch, its activation run). */
+int tmst_skins_on(void);
+/* ... and the row slot took for fighter id on its panel: *cat its kind
+ * (TMST_CAT_*: 0 T3, 1 TTT, 2 EXTRA), *number its number (P1 = 1); 0 none. */
+int tmst_skins_choice(unsigned slot, unsigned id, int *cat, int *number);
+/* ... and a fighter's skins (the Expanded's, those its OpenGL renderer loaded:
+ * T3_SKIN_*), up to max, with the game costume each is drawn over; 0 off. */
+int tmst_skins_extras(unsigned id, int *skins, unsigned *costumes, int max);
+/* Tournament Mode, for the Skin Selector: the skin (T3_SKIN_*) its opponent
+ * `id` wears in the match on (the player's EXTRA), -1 none. */
+int tmst_tournament_skin(unsigned id);
 /* src/tekken2/tmst_tekken2_stages.c: a tournament's Tekken 3 arena (or TTT
  * stage's arena) to hold until its fight, -1 none; the tournament's VBlank
  * writes it. */

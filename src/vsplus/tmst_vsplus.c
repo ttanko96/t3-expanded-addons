@@ -421,7 +421,7 @@ static void activate(void) {
     on = tmst_guard("tmst.vs-plus", TMST_NEED_ACTIVATION | TMST_NEED_VBLANK | TMST_NEED_GUEST_MEMORY | TMST_NEED_HIGH_VRAM);
     if (!on) return;
     tmst_menu_native_row(VS, "VS MODE PLUS");
-    tmst_input_add_filter(input);
+    tmst_input_add_filter_at(input, TMST_INPUT_ORDER_ROUTING);   /* before the Skin Selector: it sees each slot's own pad */
     tmst_overlay_set_prims(prims);
     tmst_overlay_set_visitor(visitor);
     tmst_overlay_prepare();

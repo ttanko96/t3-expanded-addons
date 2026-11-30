@@ -41,6 +41,7 @@ STEP_TEXT = {
     'tekken5dr_music': ('Making the Jukebox’s Tekken 5 DR music', 'From the Dark Resurrection ISO the Expanded’s setup was given.'),
     'jukebox_titles': ('Updating the Jukebox’s title lists', ''),
     'tekken3_portraits': ('Taking the Tekken 3 portraits', 'Tournament Mode’s pictures of the Tekken 3 fighters, from your Tekken 3 disc.'),
+    'tekken3_models': ('Taking Tekken 3 models for the Skin Selector', 'Gon’s and Dr. B’s models and the skins’ costumes for its preview, from your Tekken 3 disc.'),
 }
 
 
