@@ -77,7 +77,7 @@ from tekken2_disc import REGIONS  # noqa: E402
 OUT = 'addons/tmst/workspace/t2-stages'
 CLASSIC, PREVIEW = 'classic', 'preview'
 # Increase whenever the packs this writes change: the setup makes them again.
-VERSION = 6
+VERSION = 7
 
 BNS_FILE, BNS_TABLE, BNS_ENTRIES = 'TEKKEN2/TEKKEN2.BNS', 0x964, 400
 GROUP0, GROUP = 24, 16                      # a fighter's group of BNS entries
@@ -113,10 +113,13 @@ FIGHTER_OF = {21: 0, 3: 1, 9: 2, 8: 3, 11: 4, 4: 5, 7: 6, 19: 7, 1: 8, 6: 9, 13:
 # bottom 160: the panorama's last row ends at y 160 at a level camera, its
 # ground on the floor's far edge (headless, 2026-11-03: yoff -96 for the 8
 # rows of most; the taller Church, Forest and Launch Pad the same way).
-DEFAULT = dict(places=list(range(PLACES)), repeat=2, bottom=160, pitch=144)
-# Rows of the bottom colour under the panorama, to below the screen: a frame
-# the floor misses (the game's drawing rate changing, pausing) shows the
-# ground's colour there, not black (the user's, 2026-11-03).
+DEFAULT = dict(places=list(range(PLACES)), repeat=2, bottom=160, pitch=144, skirt=True,
+               wall=dict(radius=800, height=74))
+# Rows under the panorama, to below the screen: a frame the floor misses (the
+# game's drawing rate changing, pausing) shows the ground's colour there, not
+# black (the user's, 2026-11-03); issue #38 (2026-12-07): its own ground run on
+# under the floor, skirt(), where a stage has no "wall" (wall_tiles(): every
+# stage with a panorama has one, the panorama hung on a ring round the fight).
 GROUND_ROWS = 4
 DARK = dict(lit=True, dim=0x50)
 # The fighters' light, as the Remake's (the user's, 2026-11-05: "the same on
@@ -411,6 +414,48 @@ def blown_up(idx: bytes, colours: tuple) -> list:
 
 # --- the sections ------------------------------------------------------------
 
+def skirt(last: list, target: tuple, n: int) -> list:
+    """Issue #38: a row of panorama under its last one, as Tekken 3's
+    PlayStation stages run theirs on under the floor (where the floor's far
+    cells are left out, or a camera sinks below its edge, ground shows, not a
+    plain band and its seam). Each texel column of the panorama's lowest line
+    drawn on down, blurred sideways more and more and going over to "target"
+    (the floor's colour, 8-bit) by the cell's foot, where the rows under it
+    (GROUND_ROWS - 1, plain) take over. A cell of each column in 15 colours of
+    its own, or (the upper half short of room) "n" cells, each the mean of
+    its neighbouring columns'. [(indices 64 x 32, palette)], a column each."""
+    import numpy as np
+    cols = len(last)
+    tgt = np.array([c / 8 for c in target])
+    line = []
+    for idx, colours in last:
+        for x in range(CELL_W):
+            cs = [colours[idx[(CELL_H - 1 - k) * CELL_W + x]] for k in range(2)]
+            cs = [(c & 31, c >> 5 & 31, c >> 10 & 31) for c in cs if c]
+            line.append(np.mean(cs, 0) if cs else tgt)
+    line = np.array(line)                                   # 64 * cols x 3, round the stage
+    img = np.zeros((CELL_H, len(line), 3))
+    for y in range(CELL_H):
+        r = y // 2
+        blur = sum(np.roll(line, k, 0) for k in range(-r, r + 1)) / (2 * r + 1)
+        t = (y + 1) / CELL_H
+        img[y] = (1 - t) * blur + t * tgt
+    group = -(-cols // n)
+    cells = []
+    for g in range(-(-cols // group)):
+        part = [img[:, CELL_W * c:CELL_W * (c + 1)] for c in range(g * group, min(cols, (g + 1) * group))]
+        px = np.mean(part, 0).reshape(-1, 3)
+        centres = px[np.argsort(px.sum(1))[np.linspace(0, len(px) - 1, 15).astype(int)]].copy()
+        for _ in range(10):
+            near = ((px[:, None, :] - centres[None]) ** 2).sum(2).argmin(1)
+            for k in range(len(centres)):
+                if (near == k).any():
+                    centres[k] = px[near == k].mean(0)
+        near = ((px[:, None, :] - centres[None]) ** 2).sum(2).argmin(1)
+        cells.append((bytes((near + 1).astype(np.uint8)), (0,) + tuple(colour_of(*c) for c in centres)))
+    return [cells[c // group] for c in range(cols)]
+
+
 def farb(st: dict, vram: Vram) -> bytes:
     """FARB: the panorama, a 64 x 64 texel cell (Tekken 2's 64 x 32, its rows
     twice) a 64 x 32 cell of the arcade's 512 x 240 screen; the bands above
@@ -436,6 +481,19 @@ def farb(st: dict, vram: Vram) -> bytes:
     top = mean(colours[i] for idx, colours in pano[0] for i in idx[:64])
     bottom = mean(colours[i] for idx, colours in pano[-1] for i in idx[-64:])
     yoff = lay.get('yoff', lay['bottom'] - 32 * rows)
+    if lay.get('skirt'):
+        floor = mean(colours[i] for idx, colours, _, _ in st['floor'] for i in idx[::5])
+        target = tuple((a + b) // 2 for a, b in zip(floor, bottom))
+        for idx, colours in skirt(pano[-1], target, lay.get('skirt_cells', cols)):
+            x, y = vram.slot(doubled(idx))
+            desc.append((x % 64) // 16 | (y % 256) // 64 << 2 | (x // 64) << 8 | (y >> 8 & 1) << 12 | (y >> 9 & 1) << 13)
+            cluts.append(vram.clut(colours))
+        desc += [0] * (cols * (GROUND_ROWS - 1))
+        cluts += [0] * (cols * (GROUND_ROWS - 1))
+        head = struct.pack('<6h', cols, rows + GROUND_ROWS, ring, yoff, degrees, lay['pitch'])
+        colours = bytes(bottom) + bytes(top) + b'\1' + bytes(target) + b'\1\0'
+        out = head + colours + struct.pack(f'<{len(desc)}H', *desc) + struct.pack(f'<{len(cluts)}H', *cluts)
+        return pad4(out + bytes([0x31]) * (ring * (rows + 1)) + bytes([0x64]) * (ring * (GROUND_ROWS - 1)))
     desc += [0] * (cols * GROUND_ROWS)
     cluts += [0] * (cols * GROUND_ROWS)
     head = struct.pack('<6h', cols, rows + GROUND_ROWS, ring, yoff, degrees, lay['pitch'])
@@ -531,11 +589,98 @@ def blend_section(st: dict, vram: Vram) -> bytes | None:
     return out + struct.pack('<2H', (w & 63) * 16, w >> 6 & 0x3FF) + struct.pack('<16H', *colours)         + struct.pack('<16H', *st['blend_to'])
 
 
+# --- issue #38: the panorama on a wall round the fight -----------------------
+
+GT4_HEADER, GT4_KIND, GT4_CODE, GT4_CULL = 0x3D010A0C, 4, 0x3C, 2      # tools/arcade_stages decode.KINDS
+WALL_SLOT = 15                              # OT A's slot drawn first (the farthest)
+
+
+def wall_tiles(st: dict, vram: Vram) -> bytes:
+    """TILE: the panorama on the inside of a ring round the fighters, as
+    Tekken 3's PlayStation stages hang theirs (issue #38): its foot on the
+    ground, "radius" (world / 10) inside the floor's square however it is
+    turned and moved, so the floor's edge and its corners stay behind it;
+    "height" its rows' (world / 10); its faces, the panorama's columns "repeat"
+    times round, each cell a GT4 of the cell's own slot and palette (no
+    texture of its own). The stage follows the fighters' midpoint (the
+    engine's tiles do), so does the ring. 16 x 16 tiles of TILE_SIZE."""
+    lay, pano = st['layout'], st['pano']
+    spec = lay['wall']
+    radius, height, turn = spec['radius'], spec['height'], spec.get('turn', 0.0)
+    cols, rows = len(pano[0]), len(pano)
+    ring = cols * lay['repeat']
+    step = -1 if spec.get('mirror') else 1
+    tiles = [([], {}) for _ in range(256)]          # (prims, vertex index)
+    for k in range(ring):
+        a0 = turn + step * 2 * math.pi * k / ring
+        a1 = turn + step * 2 * math.pi * (k + 1) / ring
+        x0, z0 = radius * math.sin(a0), radius * math.cos(a0)
+        x1, z1 = radius * math.sin(a1), radius * math.cos(a1)
+        mx, mz = (x0 + x1) / 2, (z0 + z1) / 2
+        c, r = int((mx + 8 * TILE_SIZE) // TILE_SIZE), int((mz + 8 * TILE_SIZE) // TILE_SIZE)
+        prims, verts = tiles[16 * r + c]
+        for row in range(rows):
+            idx, colours = pano[row][k % cols]
+            x, y = vram.slot(doubled(idx))
+            clut = vram.clut(colours)
+            top, foot = -height * (rows - row), -height * (rows - row - 1)
+            corners = [(x0, top, z0), (x1, top, z1), (x0, foot, z0), (x1, foot, z1)]
+            vi = []
+            for cx, cy, cz in corners:
+                key = (round(cx), round(cy), round(cz))
+                if key not in verts:
+                    verts[key] = len(verts)
+                vi.append(verts[key])
+            u0, v0 = (x & 63) * 4, y & 0xFF
+            uv = (u0, v0, u0 + 63, v0, u0, v0 + 63, u0 + 63, v0 + 63)
+            tpage = (x >> 6) | (y & 0x100) >> 4 | (y & 0x200) << 2
+            prims.append(struct.pack('<I4B', GT4_HEADER, GT4_KIND, GT4_CODE, GT4_CULL, 4) + bytes(vi) + bytes(uv)
+                         + struct.pack('<2H', clut, tpage) + bytes([0x80] * 12) + bytes(4))
+    out = struct.pack('<2I', TILE_SIZE, 256)
+    for prims, verts in tiles:
+        if len(verts) > 256:
+            raise ValueError('a tile of the wall with more than 256 corners')
+        out += struct.pack('<4B2H', WALL_SLOT, 0, 0, 0, len(verts), len(prims))
+        out += b''.join(struct.pack('<4h', *v, 0) for v in verts)
+        out += b''.join(prims)
+    return out
+
+
+def plain_farb(colour: tuple) -> bytes:
+    """FARB under the wall: the panorama's top colour over the whole screen."""
+    head = struct.pack('<6h', 1, 8, 1, 0, 45, 0)
+    colours = bytes(colour) + bytes(colour) + b'\1' + bytes(colour) + b'\1\0'
+    return pad4(head + colours + bytes(2 * 8) + bytes(2 * 8) + bytes([0x74]) * 8)
+
+
 def build(st: dict) -> bytes:
-    """The stage's format 3 pack."""
+    """The stage's format 3 pack; its skirt (issue #38) of as many cells as
+    the upper half has room for (a cell a column, or a whole number of them
+    round the panorama's columns), none where none fits."""
+    lay = st['layout']
+    if not (lay.get('skirt') and st['pano']) or lay.get('wall'):
+        return build_with(st)
+    cols = len(st['pano'][0])
+    for n in [k for k in range(cols, 0, -1) if cols % k == 0]:
+        try:
+            return build_with({**st, 'layout': {**lay, 'skirt_cells': n}})
+        except ValueError as e:
+            if 'no room' not in str(e):
+                raise
+    print(f'stage {st["stage"]}: no room for the skirt (issue #38), the plain rows')
+    return build_with({**st, 'layout': {k: v for k, v in lay.items() if k != 'skirt'}})
+
+
+def build_with(st: dict) -> bytes:
+    """The stage's format 3 pack, as its layout says."""
     vram = Vram()
-    far, floor = farb(st, vram), flor(st, vram)
-    sections = [(b'VRAM', vram.section()), (b'TILE', struct.pack('<2I', TILE_SIZE, 0)), (b'FARB', far),
+    if st['layout'].get('wall') and st['pano']:
+        tile = wall_tiles(st, vram)
+        far = plain_farb(mean(colours[i] for idx, colours in st['pano'][0] for i in idx[:64]))
+    else:
+        tile, far = struct.pack('<2I', TILE_SIZE, 0), farb(st, vram)
+    floor = flor(st, vram)
+    sections = [(b'VRAM', vram.section()), (b'TILE', tile), (b'FARB', far),
                 (b'FLOR', floor), (b'TRIG', trig()),
                 (b'T2FX', struct.pack('<2H', st['layout'].get('dim', NO_DIM), 0))]
     if st['stage'] not in DARK_LIGHT:

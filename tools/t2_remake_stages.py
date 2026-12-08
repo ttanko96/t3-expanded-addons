@@ -4,47 +4,35 @@ addons/tmst/workspace/t2-stages/remake/stageNN.ast (as the Classic's
 classic/: NN Tekken 2's stage; the runtime, src/tekken2/tmst_tekken2_stages.c,
 draws them when GAME OPTION's TEKKEN 2 STAGES says REMAKE).
 
-    python tools/t2_remake_stages.py [--disc <Tekken 2 disc>] [--tekken3 <tekken3.zip>] [--stage N ...]
+    python tools/t2_remake_stages.py [--disc <Tekken 2 disc>] [--tekken3 <tekken3.zip>] [--stage N ...] [--workers N]
 
-- the stages with a Remake (tools/data/t2_remake_stages.json "arcade"; the
-  old fork's recipes, tools/t2_remake_stage.py builds them): from the
-  Tekken 2 disc and tekken3.zip (the Tekken 3 arcade stage a recipe takes its
-  floor and its pictures from); the panorama the user's background
-  (users_picture(), from the patches tools/t2_remake_patch.py opens with the
-  disc), else Tekken 2's own (classic_picture()), in the Classic's frame
-  (t2_remake_stage.classic_cfg(): as high on the floor as the Classic); the
-  high half's pictures never on Unknown's wolf nor TTT Hitspark's fixed
-  cells (RESERVED); the wolf's area taken only when a pack does not fit
-  without it; for the stages of "wolf_cut" two packs: stageNNw.ast, drawn
-  while Unknown fights, whose background loses as few top cell rows as it
-  takes instead (cut_fitted()), and stageNN.ast with all of it (full_fitted(),
-  the wolf's area too; wolf_name(); the user's, 2026-11-08), one alone when
-  the whole does not fit;
-- Cambodian Wetlands, Athens, Nowhere Desert, Hills and Eternal Darkness
-  (the old fork's last five, 2026-11-07: "own_frame") in the old fork's own
-  frame, the recipe as it is (no Classic frame: Eternal Darkness has no
-  panorama of Tekken 2's, and the Classic frame's eight cell rows would not
-  fit), the user's picture from its patch; their animations' frames past
-  the VRAM (T2AN) as the others';
-- every stage without tekken3.zip, and one of the five whose picture the
-  patch did not give: the Classic's pack as it is.
+- the 22 stages of tools/data/t2_remake_backgrounds.json: from the Tekken 2
+  disc, tekken3.zip (the Tekken 3 arcade stage a recipe takes its floor and
+  its pictures from) and the stage's background, the user's own picture
+  (tools/t2_remake_patch.py opens it with the disc: out/pictures/), each in
+  a process of its own (tools/t2_remake_background.py: the user's builds of
+  2026-12-04..08, 180 degrees, the background's animations, Unknown's wolf
+  and the letters' place free, one pack), workers at a time;
+- Mirror Darkness: its recipe as it is (no background; mirror_like());
+- every stage without tekken3.zip: the Classic's pack as it is.
 
 Sections: the engine's (VRAM, TILE, FARB, FLOR, TRIG, ANIM), the old fork's
 that the Expanded's engine does not read (DUST, GULL, FTHR, ...: the
-add-on's runtime, later phases), its objects under the add-on's names (OBJS
-T2OB, ROTT T2RT, OBJA T2OA: the engine's T3 path would take them as Tekken
-3's stage 3 or 11 objects, and turns a pack of more than 4 models away), and
-the add-on's own as the Classic's (T2FX the fighters' light, T2MR Mirror
-Darkness's mirror). Nothing of the disc goes into git.
+add-on's runtime), the animations' frames past the VRAM (T2AN), its objects
+under the add-on's names (OBJS T2OB, ROTT T2RT, OBJA T2OA: the engine's T3
+path would take them as Tekken 3's stage 3 or 11 objects, and turns a pack
+of more than 4 models away), and the add-on's own as the Classic's (T2FX
+the fighters' light, T2MR Mirror Darkness's mirror). Nothing of the disc
+goes into git.
 """
 from __future__ import annotations
 
 import argparse
-import copy
 import json
-import math
+import os
 import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -57,7 +45,7 @@ import tekken2_stages as classic  # noqa: E402
 from disc_image import open_disc  # noqa: E402
 
 # Increase whenever the packs this writes change: the setup makes them again.
-VERSION = 13
+VERSION = 14
 REMAKE = 'remake'
 PICTURES = 'pictures'                       # tools/t2_remake_patch.py's (in t2-stages/, never staged)
 RENAMED = {b'OBJS': b'T2OB', b'ROTT': b'T2RT', b'OBJA': b'T2OA'}
@@ -65,17 +53,9 @@ RENAMED = {b'OBJS': b'T2OB', b'ROTT': b'T2RT', b'OBJA': b'T2OA'}
 # wolf (only when the pack does not fit without it: R3, the user's, 2026-11-03)
 RESERVED = list(classic.HIT_EFFECT_CELLS)
 WOLF = classic.WOLF
-# The stages whose background loses top cell rows rather than its pictures
-# go on the wolf (tools/data/t2_remake_stages.json "wolf_cut", the user's,
-# 2026-11-05: cut_fitted()), in their pack for Unknown's fights alone (the
-# user's, 2026-11-08: wolf_name(), full_fitted()); a stage out of the list is
-# built as before.
-WOLF_CUT = frozenset(gen.DATA.get('wolf_cut', []))
-# The stages built in their own frame, the old fork's (tools/data/
-# t2_remake_stages.json "own_frame", the user's, 2026-11-07: D1 a): the
-# recipe as it is, no Classic frame (classic_cfg()), no "frames".
+# The old fork's last five (tools/data/t2_remake_stages.json "own_frame"):
+# their lights' palette frames past the VRAM (t2_remake_stage.PALETTE_RAM)
 OWN_FRAME = frozenset(gen.DATA.get('own_frame', []))
-MAX_CUT = 4
 # Palettes a run (t2_remake_stage.CLUT_RUN): as the old fork's, or, for one
 # of the last five whose runs find no room otherwise, a slot's width
 LONG_RUN, SHORT_RUN = 64, 4
@@ -96,91 +76,9 @@ FONT_W, FONT_H = 192, 61
 FONT_ROOM = (1024 - FONT_W, 960, FONT_W, 64)
 
 
-def gen_pictures(cfg: dict) -> list[str]:
-    """The pictures a recipe names (its panorama, a material's source ...)."""
-    if isinstance(cfg, dict):
-        return [n for v in cfg.values() for n in gen_pictures(v)]
-    if isinstance(cfg, list):
-        return [n for v in cfg for n in gen_pictures(v)]
-    return [cfg] if isinstance(cfg, str) and cfg.endswith('.png') else []
-
-
 def owners() -> dict:
     """{Tekken 2 stage: the recipe's key} of the stages with a Remake."""
     return {gen.stage_of(k): k for k in gen.DATA['arcade']}
-
-
-def classic_picture(st: dict) -> np.ndarray:
-    """Tekken 2's panorama in the Classic's frame (rows x 64 tall, a place 64
-    wide, each of its rows twice, as the Classic's FARB draws it): RGB,
-    float32. The picture the recipes' places (classic_cfg(), "frames") are
-    measured in."""
-    rows = []
-    for row in st['pano']:
-        cells = []
-        for idx, colours in row:
-            pal = np.array([(c & 31, c >> 5 & 31, c >> 10 & 31) for c in colours], np.float32) * 8
-            cells.append(np.repeat(pal[np.frombuffer(idx, np.uint8).reshape(classic.CELL_H, -1)], 2, axis=0))
-        rows.append(np.concatenate(cells, axis=1))
-    return np.concatenate(rows, axis=0)
-
-
-def taller(cfg: dict, wo: int, ho: int, more: int) -> np.ndarray:
-    """The old in-game panorama with more rows (a whole number of cells) on
-    top, at its own scale: its recipe's crop reaching higher into the
-    user's picture (its "grade" stretched to keep its colours where they
-    were). Past the picture's top the old way (its first row on, smoothed,
-    going to "sky", else to its top rows' colour)."""
-    from PIL import Image
-    c = copy.deepcopy(cfg)
-    x0, y0, x1, y1 = c.get('crop') or (0, 0, *Image.open(gen.hd(c['panorama'])).size)
-    c['crop'] = [x0, y0 - round(more * (y1 - y0) / ho), x1, y1]
-    c['rows'], c['columns'] = (ho + more) // 64, wo // 64
-    if c['crop'][1] < 0 and not c.get('sky'):
-        top = np.asarray(Image.open(gen.hd(c['panorama'])).convert('RGB'), np.float32)[max(0, y0):max(0, y0) + 8]
-        c['sky'] = [round(v) for v in top.reshape(-1, 3).mean(0)]
-    if c.get('grade'):
-        g = c['grade'] = dict(c['grade'])
-        g['horizon_row'] = (g['horizon_row'] * ho + more) / (ho + more)
-        if 'glow_width' in g:
-            g['glow_width'] = g['glow_width'] * ho / (ho + more)
-    return gen.panorama_picture(c, None, None)
-
-
-def users_picture(owner: str, size: tuple, pictures: Path, repeat: int = 2) -> tuple[np.ndarray, int] | None:
-    """The user's background (tools/t2_remake_patch.py: pictures/) in the
-    Classic's frame, size (w, h) classic_picture()'s: the old in-game
-    panorama made from it by its recipe as before (crop, erase, squeeze,
-    grade, seam, roll: t2_remake_stage.panorama_picture()), then brought by
-    the stage's "frame" to where Tekken 2's own lies (x times w / the old
-    width, turned by "shift"; y to a * y + b). One cell row of it above
-    (ext 64) when the old picture reaches that far up, else none. Rows past
-    the old picture's top or foot its first or last row on. None: no
-    picture there (the caller takes Tekken 2's own)."""
-    from PIL import Image
-    cfg, frame = gen.DATA['arcade'][owner], gen.DATA['frames'].get(owner)
-    if not cfg.get('panorama') or not frame or not (pictures / cfg['panorama']).is_file():
-        return None
-    gen.PICTURES[:] = [str(pictures)]
-    old = gen.panorama_picture(cfg, None, None)
-    ho, wo = old.shape[:2]
-    if [wo, ho] != frame['old']:
-        raise ValueError(f'{owner}: the old panorama is {wo} x {ho}, its frame was measured on {frame["old"]}')
-    w, h = size
-    a, b = gen.frame_y(frame)
-    sx = w / wo / (2 / repeat)
-    ext = 64 if b <= -64 else 0
-    above = ext + round(b)                  # the new rows above the old picture's top
-    if above > 0:
-        more = taller(cfg, wo, ho, 64 * math.ceil(above / (64 * a)))
-        b -= a * (more.shape[0] - ho)
-        old = np.concatenate([more[:more.shape[0] - ho], old])
-    big = np.asarray(Image.fromarray(np.clip(old, 0, 255).astype(np.uint8))
-                     .resize((round(wo * sx), round(old.shape[0] * a)), Image.LANCZOS), np.float32)
-    rows = np.clip(np.arange(h + ext) - ext - round(b), 0, big.shape[0] - 1)
-    cols = np.arange(w) % big.shape[1]
-    turned = big[rows][:, cols]
-    return np.roll(turned, frame.get('shift', 0), axis=1), ext
 
 
 def tekken3_zip() -> Path | None:
@@ -492,168 +390,61 @@ def font_place(pack: bytes, wolf: bool = True) -> tuple[int, int] | None:
 
 
 def wolf_name(name: str) -> str:
-    """The pack of a "wolf_cut" stage drawn while Unknown fights
-    (stageNNw.ast beside stageNN.ast; the runtime's hand_over())."""
+    """The pack drawn while Unknown fights, when a stage has one
+    (stageNNw.ast beside stageNN.ast; the runtime's hand_over()). The
+    Remake has none since 2026-12 (its packs leave the wolf's area free):
+    an old one is removed."""
     return name[:-4] + 'w' + name[-4:]
 
 
-def full_fitted(owner: str, src, tekken3: Path, temp: Path, make) -> tuple[dict, str, dict] | None:
-    """A "wolf_cut" stage with its whole background (make(0)), as fitted()
-    builds it (on the wolf's area too when it does not fit without it: drawn
-    only when Unknown is not in the fight), FONT_ROOM kept free for the
-    add-on's letters; for the last five (OWN_FRAME) the
-    short palette runs when the long ones find no room. Its report (its pack
-    "_pack"), "free" or "used", the recipe; None when it does not fit or
-    leaves the letters no place (font_place())."""
-    cfg = make(0)
-    # the palettes too (pack.Relocation puts them where no texture is,
-    # bottom right first): FONT_ROOM theirs as TTT Hitspark's cells are
-    cells = gen.pack.HIT_EFFECT_64_CELLS
-    gen.pack.HIT_EFFECT_64_CELLS = tuple(cells) + (FONT_ROOM,)
-    try:
-        for run, chunk in ((LONG_RUN, None), (SHORT_RUN, SHORT_CHUNK)):
-            gen.CLUT_RUN, gen.PG_CHUNK = run, chunk
-            try:
-                # the add-on's letters a place of their own on the wolf's area
-                # too (font_place(), Unknown not in the fight): FONT_ROOM free
-                report, wolf = fitted(owner, src, tekken3, temp, cfg, (FONT_ROOM,))
-            except ValueError as error:             # pack.Relocation: no room left for a palette run
-                if 'no room for' not in str(error) or owner not in OWN_FRAME or run == SHORT_RUN:
-                    raise
-                continue
-            report['_pack'] = temp.read_bytes()
-            temp.unlink()
-            if not font_place(report['_pack'], wolf=False):
-                return None
-            return report, wolf, cfg
-    except SystemExit as error:
-        if 'do not fit' not in str(error):
-            raise
-    except ValueError as error:
-        if 'no room for' not in str(error):
-            raise
-    finally:
-        gen.CLUT_RUN, gen.PG_CHUNK = LONG_RUN, None
-        gen.pack.HIT_EFFECT_64_CELLS = cells
-    return None
+def run_background(stage: int, out: Path, disc: Path, tekken3: Path, like: Path | None) -> tuple[dict | None, str]:
+    """One stage of tools/data/t2_remake_backgrounds.json built by
+    tools/t2_remake_background.py in a process of its own (the generator's
+    settings and hooks are its module's): (its report, None on a failure;
+    what it printed)."""
+    cmd = [sys.executable, str(ADDON / 'tools/t2_remake_background.py'), '--stage', str(stage), '--out', str(out),
+           '--disc', str(disc), '--tekken3', str(tekken3)]
+    if like:
+        cmd += ['--like', str(like)]
+    env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1')
+    p = subprocess.run(cmd, cwd=ADDON, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env)
+    text = p.stdout + p.stderr
+    result = next((json.loads(line[7:]) for line in reversed(p.stdout.splitlines()) if line.startswith('RESULT ')), None)
+    return (result if p.returncode == 0 else None), text
 
 
-def kept(cfg: dict) -> bool:
-    """The row a recipe animates (its sea, pool, clouds, water) still in its
-    cut picture; New York's and Hong Kong's windows from its top row on
-    when they began in what was cut (a negative first row would take them
-    from the foot: city_lights(), hk_lights())."""
-    for spec in (cfg.get('windows'), cfg.get('lights', {}).get('windows')):
-        if spec:
-            spec['rows'][0] = max(0, spec['rows'][0])
-    return all(cfg[k]['row'] >= 0 for k in ('sea', 'pool', 'clouds', 'water') if k in cfg)
+def last_line(text: str) -> str:
+    """A failed build's reason: its last line that says something."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1] if lines else 'no output'
 
 
-def cutter(base: dict, picture: np.ndarray, ext: int, frame: dict, repeat: int):
-    """make(cut): the recipe of the picture with its top cut cell rows off
-    (gen.classic_cfg(), the rest where it was), None when they may not go."""
-    def make(cut: int) -> dict | None:
-        if cut >= picture.shape[0] // 64:
-            return None
-        cfg = gen.classic_cfg(base, picture[64 * cut:], ext - 64 * cut, frame, repeat)
-        return cfg if not cut or kept(cfg) else None
-    return make
-
-
-def own_cutter(base: dict):
-    """make(cut) for a stage in its own frame (OWN_FRAME): the recipe with
-    the top cut cell rows of its picture off (its crop's top lower by as
-    much of the picture, "yoff" lower by 32 lines a row: the rest where it
-    was), its rows' indices ("weave" "cell", the animated rows) shifted;
-    windows ("flicker" "rain", "lightning") clipped to what is left, one
-    with less than 16 of its pixels left gone. None: they may not go (an
-    animated row, a fire or a cobweb in what is cut, no "yoff")."""
-    def make(cut: int) -> dict | None:
-        if not cut:
-            return base
-        if cut >= base.get('rows', 0) or 'yoff' not in base or not base.get('crop'):
-            return None
-        c = copy.deepcopy(base)
-        x0, y0, x1, y1 = c['crop']
-        top = round(y0 + cut * (y1 - y0) / c['rows'])
-        c['crop'], c['rows'], c['yoff'] = [x0, top, x1, y1], c['rows'] - cut, c['yoff'] + 32 * cut
-        for key in ('sea', 'pool', 'clouds', 'water'):
-            if key in c:
-                c[key]['row'] -= cut
-                if c[key]['row'] < 0:
-                    return None
-                if 'water' in c[key] and isinstance(c[key]['water'], dict) and 'row' in c[key]['water']:
-                    c[key]['water']['row'] -= cut
-        if 'weave' in c:
-            c['weave']['cell'][0] -= cut
-            if c['weave']['cell'][0] < 0:
-                return None
-        if any(y < top for _, y, *_ in c.get('flicker', {}).get('fires', []) + c.get('webs', {}).get('at', [])):
-            return None
-        for spec in (c.get('flicker', {}).get('rain'), c.get('lightning', {}).get('windows')):
-            key = 'windows' if spec and 'windows' in spec else 'rects'
-            if spec and key in spec:
-                spec[key] = [[wx0, max(wy0, top), wx1, wy1] for wx0, wy0, wx1, wy1 in spec[key] if wy1 - top >= 16]
-        return c
-    return make
-
-
-def cut_fitted(owner: str, src, tekken3: Path, temp: Path, make) -> tuple[dict, str, dict, int]:
-    """A stage of WOLF_CUT: gen.build() off Unknown's wolf with 0, 1, 2 ...
-    (MAX_CUT at most) top cell rows of its background cut, the first that
-    fits: its palettes too, none on what the wolf draws, and a place left
-    for the add-on's letters while Unknown fights (font_place(); with
-    FONT_ROOM kept free when not without it). Else as fitted() with none
-    cut. Its report, "free" or "used", the recipe, the rows cut."""
-    try:
-        for cut in range(MAX_CUT + 1):
-            cfg = make(cut)
-            if cfg is None:
-                break
-            for room in ((), (FONT_ROOM,)):
-                gen.RESERVED[:] = RESERVED + [WOLF, *room]
-                try:
-                    report = gen.build(owner, src, tekken3, temp, cfg)
-                except SystemExit as error:
-                    if 'do not fit' not in str(error):
-                        raise
-                    break
-                except ValueError as error:         # pack.Relocation: no room left for a palette run
-                    if 'no room for' not in str(error):
-                        raise
-                    if owner not in OWN_FRAME or gen.CLUT_RUN == SHORT_RUN:
-                        break
-                    # (the last five) shorter runs, the same cut again
-                    gen.CLUT_RUN, gen.PG_CHUNK = SHORT_RUN, SHORT_CHUNK
-                    try:
-                        report = gen.build(owner, src, tekken3, temp, cfg)
-                    except (SystemExit, ValueError) as again:
-                        if 'do not fit' not in str(again) and 'no room for' not in str(again):
-                            raise
-                        gen.CLUT_RUN, gen.PG_CHUNK = LONG_RUN, None
-                        break
-                pack = temp.read_bytes()
-                if not on_wolf(pack) and font_place(pack):
-                    return report, 'free', cfg, cut
-                gen.CLUT_RUN, gen.PG_CHUNK = LONG_RUN, None
-        gen.CLUT_RUN, gen.PG_CHUNK = LONG_RUN, None
-        cfg = make(0)
-        report, wolf = fitted(owner, src, tekken3, temp, cfg)
-        return report, wolf, cfg, 0
-    finally:
-        gen.CLUT_RUN, gen.PG_CHUNK = LONG_RUN, None
-
-
-def convert(disc: Path, out: Path, tekken3: Path | None, say=print, only=None, storm: Path | None = None) -> list[str]:
-    """The 23 packs into out/remake (the backgrounds from out/pictures, where
-    tools/t2_remake_patch.py puts them, else Tekken 2's own; the
-    lightning's flashes and thunder from storm, TTT's stage 4 pack, when
-    given). Returns their names relative to out."""
+def convert(disc: Path, out: Path, tekken3: Path | None, say=print, only=None, storm: Path | None = None,
+            workers: int = 1) -> list[str]:
+    """The 23 packs into out/remake: the stages of
+    tools/data/t2_remake_backgrounds.json from their backgrounds (out/pictures,
+    where tools/t2_remake_patch.py puts them; run_background(), workers at a
+    time), Mirror Darkness from its recipe (no background); the lightning's
+    flashes and thunder from storm, TTT's stage 4 pack, when given. Without
+    tekken3.zip every stage is the Classic's pack. A stage that fails is
+    said ("FAILED: ..."), what it printed too, and has no pack. Returns the
+    packs' names relative to out."""
+    import concurrent.futures
+    import t2_remake_background as background
     folder = out / REMAKE
-    pictures = out / PICTURES
-    gen.PICTURES[:] = [str(pictures)] if pictures.is_dir() else []      # the Hong Kong sign's words too
-    by_stage = owners()
+    folder.mkdir(parents=True, exist_ok=True)
+    stages = list(only if only is not None else range(len(classic.NAMES)))
+    for stage in stages:                        # the packs of the stages made now: again (no old one left)
+        (folder / classic.pack_name(stage)).unlink(missing_ok=True)
+        (folder / wolf_name(classic.pack_name(stage))).unlink(missing_ok=True)
     names = []
+    if not tekken3:
+        for stage in stages:
+            name = classic.pack_name(stage)
+            shutil.copyfile(out / classic.CLASSIC / name, folder / name)
+            names.append(f'{REMAKE}/{name}')
+            say(f'Tekken 2 stage {stage:2} {classic.NAMES[stage]}: the Classic, {(folder / name).stat().st_size} bytes')
+        return names
     like = out / LIKE_NAME
     like.unlink(missing_ok=True)
     if storm:
@@ -662,91 +453,62 @@ def convert(disc: Path, out: Path, tekken3: Path | None, say=print, only=None, s
         except (OSError, ValueError, KeyError, struct.error) as error:
             say(f'lightning: {storm}: {error}; no flashes')
             like.unlink(missing_ok=True)
+    like = like if like.is_file() else None
+    built = background.backgrounds()
+    by_stage = owners()
+
+    def done(stage: int, result: dict | None, text: str) -> None:
+        print(text.rstrip(), flush=True)        # what the build printed (the setup: its details)
+        if result is None:
+            say(f'Tekken 2 stage {stage:2} {classic.NAMES[stage]}: FAILED: {last_line(text)}')
+            return
+        names.append(result['name'])
+        say(f'Tekken 2 stage {stage:2} {classic.NAMES[stage]}: Remake {result["bytes"]} bytes, far {result["far"]}')
+
+    # the slowest first (the most rows of animation), so that the last to finish are short ones
+    queue = sorted((s for s in stages if s in built), key=lambda s: -len(json.dumps(built[s])))
+    with concurrent.futures.ThreadPoolExecutor(max(1, workers)) as pool:
+        jobs = {pool.submit(run_background, s, out, disc, tekken3, like): s for s in queue}
+        for stage in [s for s in stages if s not in built]:
+            text = ''
+            try:
+                text = mirror_like(stage, by_stage, out, disc, tekken3, like)
+                done(stage, {'name': f'{REMAKE}/{classic.pack_name(stage)}',
+                             'bytes': (folder / classic.pack_name(stage)).stat().st_size, 'far': 'none'}, text)
+            except (SystemExit, ValueError, OSError, KeyError) as error:
+                done(stage, None, f'{text}\n{type(error).__name__}: {error}')
+        for job in concurrent.futures.as_completed(jobs):
+            done(jobs[job], *job.result())
+    order = {f'{REMAKE}/{classic.pack_name(s)}': s for s in stages}
+    return sorted(names, key=lambda n: order.get(n, 99))
+
+
+def mirror_like(stage: int, by_stage: dict, out: Path, disc: Path, tekken3: Path, like: Path | None) -> str:
+    """A stage without a background (Mirror Darkness): its recipe as it is
+    (no panorama), off Unknown's wolf (fitted()). Returns what it printed."""
+    import contextlib
+    import io
+    owner = by_stage[stage]
+    name = classic.pack_name(stage)
+    temp = out / REMAKE / (name + '.part')
+    gen.PICTURES[:] = [str(out / PICTURES)]
     gen.LIKE.clear()
-    for cfg in gen.DATA['arcade'].values():
-        if cfg.get('lightning', {}).get('like'):
-            gen.LIKE[cfg['lightning']['like']] = str(like)
-    with open_disc(disc) as d:
-        src = classic.Source(d)
-        for stage in only or range(len(classic.NAMES)):
-            name = classic.pack_name(stage)
-            target = folder / name
-            owner = by_stage.get(stage)
-            if not owner or not tekken3:
-                shutil.copyfile(out / classic.CLASSIC / name, target)
-                names.append(f'{REMAKE}/{name}')
-                continue
-            base = gen.DATA['arcade'][owner]
-            temp = folder / (name + '.part')
-            tries = [(lambda cut: None if cut else base, 'no')]       # Mirror Darkness: no panorama
-            if owner in OWN_FRAME:
-                # its own frame (D1 a, the user's, 2026-11-07): the recipe as the
-                # old fork's, its picture the user's when the patch opened it
-                if all((pictures / n).is_file() for n in gen_pictures(base)):
-                    tries = [(own_cutter(base), 'the Remake’s')]
-                else:
-                    say(f'Tekken 2 stage {stage:2} {classic.NAMES[stage]}: no Remake picture, the Classic')
-                    shutil.copyfile(out / classic.CLASSIC / name, target)
-                    names.append(f'{REMAKE}/{name}')
-                    continue
-            elif not base.get('night'):
-                own = classic_picture(classic.stage_data(src, stage))
-                repeat = classic.layout(stage)['repeat']
-                theirs = users_picture(owner, own.shape[1::-1], pictures, repeat)
-                if not theirs:
-                    say(f'Tekken 2 stage {stage:2} {classic.NAMES[stage]}: no Remake picture, Tekken 2’s own panorama')
-                pics = ([(theirs, 'the Remake’s')] if theirs else [])
-                half = own.shape[1] // 2
-                if theirs and half % 64 == 0 and np.array_equal(own[:, :half], own[:, half:]):
-                    # Tekken 2's own goes round twice the same (Church, Forest): the
-                    # Remake's first half twice, its cells in the VRAM once
-                    p, ext = theirs
-                    turn = gen.DATA['frames'][owner].get('shift', 0)
-                    first = np.roll(p, -turn, axis=1)[:, :half]
-                    pics.append(((np.roll(np.concatenate([first, first], axis=1), turn, axis=1), ext),
-                                 'the Remake’s half'))
-                pics.append(((own, 0), 'Tekken 2’s own'))
-                tries = [(cutter(base, p, ext, gen.DATA['frames'][owner], repeat), kind)
-                         for (p, ext), kind in pics]
-            gen.PALETTE_RAM = owner in OWN_FRAME        # the last five's lights' frames past the VRAM
-            for k, (make, kind) in enumerate(tries):
-                try:
-                    if owner in WOLF_CUT:
-                        report, wolf, cfg, cut = cut_fitted(owner, src, tekken3, temp, make)
-                    else:
-                        cfg, cut = make(0), 0
-                        report, wolf = fitted(owner, src, tekken3, temp, cfg)
-                    break
-                except SystemExit as error:
-                    if 'do not fit' not in str(error) or k == len(tries) - 1:
-                        raise
-                    say(f'Tekken 2 stage {stage:2} {classic.NAMES[stage]}: {kind} picture does not fit the VRAM')
-            cut_pack = rewritten(temp.read_bytes(), ours(stage, cfg))
-            full = None
-            if owner in WOLF_CUT and cut:
-                # its whole background when Unknown is not in the fight (the
-                # user's, 2026-11-08): the cut pack its wolf variant
-                full = full_fitted(owner, src, tekken3, temp, make)
-            gen.PALETTE_RAM = False
-            temp.unlink(missing_ok=True)
-            (folder / wolf_name(name)).unlink(missing_ok=True)
-            if full:
-                full_report, full_wolf, full_cfg = full
-                pack = rewritten(full_report.pop('_pack'), ours(stage, full_cfg))
-                target.write_bytes(pack)
-                (folder / wolf_name(name)).write_bytes(cut_pack)
-                names += [f'{REMAKE}/{name}', f'{REMAKE}/{wolf_name(name)}']
-                say(f'Tekken 2 stage {stage:2} {classic.NAMES[stage]}: Remake {len(pack)} bytes, '
-                    f'far {full_report["far_cells"]}, {high_cells(pack)} high cells, the wolf’s area {full_wolf}, '
-                    f'{kind} picture, whole; with Unknown {wolf_name(name)}: {len(cut_pack)} bytes, '
-                    f'far {report["far_cells"]}, its top {cut} cell rows cut')
-                continue
-            target.write_bytes(cut_pack)
-            names.append(f'{REMAKE}/{name}')
-            say(f'Tekken 2 stage {stage:2} {classic.NAMES[stage]}: Remake {len(cut_pack)} bytes, '
-                f'far {report["far_cells"]}, {high_cells(cut_pack)} high cells, the wolf’s area {wolf}, {kind} picture'
-                + (f', its top {cut} cell rows cut' if cut else ''))
-    return names
+    if like:
+        for c in gen.DATA['arcade'].values():
+            if c.get('lightning', {}).get('like'):
+                gen.LIKE[c['lightning']['like']] = str(like)
+    gen.PALETTE_RAM = owner in OWN_FRAME
+    printed = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(printed), open_disc(disc) as d:
+            cfg = gen.DATA['arcade'][owner]
+            fitted(owner, classic.Source(d), tekken3, temp, cfg)
+            pack = rewritten(temp.read_bytes(), ours(stage, cfg))
+    finally:
+        gen.PALETTE_RAM = False
+        temp.unlink(missing_ok=True)
+    (out / REMAKE / name).write_bytes(pack)
+    return printed.getvalue()
 
 
 def main(argv=None) -> int:
@@ -755,13 +517,14 @@ def main(argv=None) -> int:
     ap.add_argument('--tekken3', type=Path, help="tekken3.zip (default: the Expanded setup's)")
     ap.add_argument('--root', type=Path, default=classic.EXPANDED, help='the Expanded folder')
     ap.add_argument('--stage', type=int, nargs='*', help='only these stages')
+    ap.add_argument('--workers', type=int, default=1, help='stages built at once')
     args = ap.parse_args(argv)
     disc = args.disc or classic.find_disc(ADDON / 'workspace')
     if not disc:
         print('no Tekken 2 disc (give --disc, or run the setup)')
         return 1
     convert(disc, args.root / classic.OUT, args.tekken3 or tekken3_zip(), only=args.stage,
-            storm=storm_pack(args.root))
+            storm=storm_pack(args.root), workers=args.workers)
     return 0
 
 

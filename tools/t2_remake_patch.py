@@ -2,18 +2,25 @@
 """Tekken 2 Content's Stages, Remake: the user's backgrounds, kept as patches
 keyed to the Tekken 2 disc.
 
-    python tools/t2_remake_patch.py apply [--disc <Tekken 2 disc>]
+    python tools/t2_remake_patch.py apply [--disc <Tekken 2 disc>] [--root <the Expanded folder>]
     python tools/t2_remake_patch.py check
-    python tools/t2_remake_patch.py make --export <folder of the *-full.zip> [--export ...] [--disc ...]   (developers)
+    python tools/t2_remake_patch.py make --sources <json> [--disc ...]   (developers)
 
-The Remake's backgrounds are the user's own pictures, painted over Tekken 2's
-panoramas (the old fork's stage zips, pictures/*.png). They are not in git
-as pictures (the user's, 2026-11-05: "elég, ha lemez nélkül nem lehet
-visszanyerni"): each is a patch, tools/data/t2-remake-patches/<name>.t2p,
-the picture compressed without loss (WebP) and mixed with a key stream made
-from the disc's own data for its stage. Without the disc a patch is noise;
-with it, apply writes the pictures to workspace/t2-stages/pictures/ as they
-were, their pixels checked by their SHA-256.
+The Remake's backgrounds are the user's own pictures (2026-12: generated
+from text prompts alone, no Tekken picture in them; the list and how each
+is cut, tools/data/t2_remake_pictures.json). They are not in git as
+pictures (the user's, 2026-11-05: "elég, ha lemez nélkül nem lehet
+visszanyerni", and kept so, 2026-12-08): each is a patch,
+tools/data/t2-remake-patches/<name>.t2p, the picture compressed without loss
+(WebP) and mixed with a key stream made from the disc's own data for its
+stage. Without the disc a patch is noise; with it, apply writes the
+pictures to workspace/t2-stages/pictures/ as they were, their pixels
+checked by their SHA-256.
+
+make (developers) cuts each picture from its full-size source as the game
+uses it (texel(), crop()) and writes the patches again, the old ones gone;
+--sources is a JSON of {picture: its source file, relative to addons/tmst}
+(workspace/dev/clean-t2/picture_sources.json, never committed).
 
 The key: SHA-256 of the stage's fighter's BNS group (its textures and its
 record, entries GROUP0 + GROUP * fighter and the next, as the disc holds
@@ -36,7 +43,6 @@ import io
 import json
 import struct
 import sys
-import zipfile
 import zlib
 from pathlib import Path
 
@@ -46,33 +52,44 @@ import tekken2_stages as classic  # noqa: E402
 from disc_image import DiscError, open_disc  # noqa: E402
 
 # Increase whenever what apply writes changes: the setup writes them again.
-VERSION = 1
+VERSION = 2
 MAGIC = b'T2RPAT01'
 PATCHES = ADDON / 'tools/data/t2-remake-patches'
 PICTURES = 'pictures'                       # in t2-stages/ (never staged)
-RECIPES = ADDON / 'tools/data/t2_remake_stages.json'
+LIST = ADDON / 'tools/data/t2_remake_pictures.json'
 MODES = ('RGB', 'L')
 MAX_TOTAL = 24 * 1024 * 1024                # check_repo: all the patches together
+WIDTH = 1536                                # texels: 24 cells of 64, 180 degrees (twice round)
 
 
-def pictures_of(cfg) -> list[str]:
-    """The picture files a recipe names ("panorama", a sign's "text", ...)."""
-    if isinstance(cfg, dict):
-        return [n for v in cfg.values() for n in pictures_of(v)]
-    if isinstance(cfg, list):
-        return [n for v in cfg for n in pictures_of(v)]
-    return [cfg] if isinstance(cfg, str) and cfg.endswith('.png') else []
+def pictures() -> dict:
+    """{picture: its entry} of tools/data/t2_remake_pictures.json."""
+    return json.loads(LIST.read_text(encoding='utf-8'))['pictures']
 
 
 def wanted() -> dict:
-    """{picture: Tekken 2 stage} of every picture the Remake's recipes name."""
-    data = json.loads(RECIPES.read_text(encoding='utf-8'))
-    out = {}
-    for owner, cfg in data['arcade'].items():
-        stage = cfg.get('stage', data['owners'].get(owner))
-        for name in pictures_of(cfg):
-            out[name] = stage
-    return out
+    """{picture: Tekken 2 stage} of every Remake background."""
+    return {name: spec['stage'] for name, spec in pictures().items()}
+
+
+def texel(source: Path, rows: int, fade: int = 0):
+    """The picture as the game uses it: its two ends cross-faded over fade
+    pixels, then WIDTH x 64 * rows texels (LANCZOS)."""
+    import numpy as np
+    from PIL import Image
+    a = np.asarray(Image.open(source).convert('RGB'), np.float32)
+    if fade:
+        t = np.linspace(0, 1, fade)[None, :, None]
+        a = np.concatenate([a[:, fade:-fade], a[:, -fade:] * (1 - t) + a[:, :fade] * t], axis=1)
+    return Image.fromarray(a.clip(0, 255).astype(np.uint8)).resize((WIDTH, 64 * rows), Image.LANCZOS)
+
+
+def crop(source: Path, box: list[int], scale: list[int]):
+    """A piece of the full-size source: the texel box (x0, x1, y0, y1) times scale (x, y)."""
+    from PIL import Image
+    x0, x1, y0, y1 = box
+    sx, sy = scale
+    return Image.open(source).convert('RGB').crop((x0 * sx, y0 * sy, x1 * sx, y1 * sy))
 
 
 def disc_key(src: classic.Source, stage: int) -> bytes:
@@ -200,12 +217,17 @@ def apply(disc: Path, out: Path, say=print) -> list[str]:
     return names
 
 
-def check(paths: list[Path] | None = None) -> list[str]:
+def check(paths: list[Path] | None = None, complete: bool | None = None) -> list[str]:
     """What check_repo asks of the patches, without a disc: each a patch of a
-    picture the recipes name, its payload not a picture as it is (no WebP,
-    PNG or JPEG signature, as random as mixing makes it), within MAX_TOTAL."""
+    picture of the list, its payload not a picture as it is (no WebP, PNG or
+    JPEG signature, as random as mixing makes it), within MAX_TOTAL; complete
+    (default: when no paths are given): every picture of the list a patch."""
     errors, total, want = [], 0, wanted()
-    for path in patch_files() if paths is None else paths:
+    files = patch_files() if paths is None else paths
+    if paths is None if complete is None else complete:
+        missing = sorted(set(want) - {Path(f.name).stem + '.png' for f in files})
+        errors += [f'{name}: no patch' for name in missing]
+    for path in files:
         data = path.read_bytes()
         total += len(data)
         try:
@@ -214,7 +236,7 @@ def check(paths: list[Path] | None = None) -> list[str]:
             errors.append(f'{path.name}: {error}')
             continue
         if want.get(p['name']) != p['stage']:
-            errors.append(f'{path.name}: {p["name"]} is no picture of stage {p["stage"]} in the recipes')
+            errors.append(f'{path.name}: {p["name"]} is no picture of stage {p["stage"]} in {LIST.name}')
         body = p['payload']
         if any(sig in body[:64] for sig in (b'RIFF', b'WEBP', b'\x89PNG', b'\xff\xd8\xff')):
             errors.append(f'{path.name}: the payload is a picture as it is')
@@ -226,22 +248,21 @@ def check(paths: list[Path] | None = None) -> list[str]:
     return errors
 
 
-def make(exports: list[Path], discs: list[Path], say=print) -> None:
-    """(Developers) the patches of the pictures in the exports' *-full.zip
-    (pictures/; a later export's picture over an earlier one's of the same
-    name), keyed to the given discs (the first one's key the content key)."""
-    from PIL import Image
+def make(sources: Path, discs: list[Path], say=print) -> None:
+    """(Developers) the patches of the list's pictures, each cut from its
+    source (sources: a JSON of {picture: file, relative to addons/tmst}),
+    keyed to the given discs (the first one's key the content key; a disc
+    giving the same key adds none). The old patches go."""
+    spec = pictures()
     want = wanted()
-    found = {}
-    for z in [z for export in exports for z in sorted(export.glob('*-full.zip'))]:
-        with zipfile.ZipFile(z) as f:
-            for info in f.infolist():
-                name = info.filename.rsplit('/', 1)[-1]
-                if info.filename.startswith('pictures/') and name in want:
-                    found[name] = f.read(info)
-    missing = sorted(set(want) - set(found))
+    paths = json.loads(sources.read_text(encoding='utf-8'))
+    missing = sorted(n for n in want if not (ADDON / paths.get(n, '-')).is_file())
     if missing:
-        raise SystemExit('no picture in the zips for: ' + ', '.join(missing))
+        raise SystemExit('no source file for: ' + ', '.join(missing))
+    found = {}
+    for name, s in spec.items():
+        source = ADDON / paths[name]
+        found[name] = crop(source, s['crop'], s['scale']) if 'crop' in s else texel(source, s['rows'], s.get('fade', 0))
     stage_keys: dict = {}
     for disc in discs:
         with open_disc(disc) as d:
@@ -254,9 +275,7 @@ def make(exports: list[Path], discs: list[Path], say=print) -> None:
     PATCHES.mkdir(parents=True, exist_ok=True)
     for old in patch_files():
         old.unlink()
-    for name, raw in sorted(found.items()):
-        img = Image.open(io.BytesIO(raw))
-        img = img.convert('L' if img.mode in ('L', 'LA', '1') else 'RGB')
+    for name, img in sorted(found.items()):
         data = encode(img, want[name], name, stage_keys[want[name]])
         (PATCHES / (Path(name).stem + '.t2p')).write_bytes(data)
         say(f'{name}: stage {want[name]}, {img.size[0]} x {img.size[1]} {img.mode}, {len(data)} bytes, '
@@ -270,9 +289,9 @@ def main(argv=None) -> int:
     a.add_argument('--disc', type=Path, help='the Tekken 2 disc (default: the one the setup remembered)')
     a.add_argument('--root', type=Path, default=classic.EXPANDED, help='the Expanded folder')
     sub.add_parser('check', help='the patches as check_repo checks them')
-    m = sub.add_parser('make', help='(developers) the patches from the stage zips')
-    m.add_argument('--export', type=Path, action='append', required=True,
-                   help='a folder of the *-full.zip (more: the later ones win)')
+    m = sub.add_parser('make', help='(developers) the patches from the pictures\' full-size sources')
+    m.add_argument('--sources', type=Path, required=True,
+                   help='a JSON of {picture: its source file, relative to addons/tmst}')
     m.add_argument('--disc', type=Path, action='append', default=[], help='a Tekken 2 disc (more: more versions)')
     args = ap.parse_args(argv)
     if args.cmd == 'check':
@@ -290,7 +309,7 @@ def main(argv=None) -> int:
         discs = [found]
     try:
         if args.cmd == 'make':
-            make(args.export, discs)
+            make(args.sources, discs)
         else:
             names = apply(discs[0], args.root / classic.OUT)
             print(f'{len(names)} of {len(patch_files())} pictures')

@@ -128,10 +128,6 @@ class WolfCut(unittest.TestCase):
     def tearDown(self):
         gen.RESERVED[:] = []
 
-    def test_the_stages(self):
-        by_owner = {k: gen.stage_of(k) for k in rs.WOLF_CUT}
-        self.assertEqual(sorted(by_owner.values()), [1, 5, 8, 9, 13, 15, 19, 21])
-
     def test_on_wolf(self):
         def vram(*rects):
             return pack([(b'VRAM', struct.pack('<I', len(rects)) + b''.join(rect(*r, 1) for r in rects))])
@@ -160,74 +156,6 @@ class WolfCut(unittest.TestCase):
                   '(y - 512) / 256 == (y + ATLAS_H - 1 - 512) / 256'):
             self.assertIn(s, c)
 
-    def test_cut_fitted_keeps_room_for_the_letters(self):
-        import tempfile
-        built = []
-
-        def build(owner, src, tekken3, out, cfg):
-            built.append(list(gen.RESERVED))
-            room = rs.FONT_ROOM in gen.RESERVED
-            full = [(x, y, 16, 64) for x in range(0, 1024, 16) for y in range(512, 1024, 64)
-                    if not (640 <= x and y < 768) and not (room and x >= rs.FONT_ROOM[0] and y >= 960)]
-            out.write_bytes(pack([(b'VRAM', struct.pack('<I', len(full)) + b''.join(rect(*r, 1) for r in full))]))
-            return {}
-        real = gen.build
-        gen.build = build
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                make = rs.cutter(self.BASE, np.zeros((9 * 64, 1536, 3), np.float32), 64, self.FRAME, 2)
-                _, wolf, _, cut = rs.cut_fitted('lee', None, None, Path(tmp) / 'x.part', make)
-                self.assertEqual((wolf, cut), ('free', 0))
-                self.assertEqual(len(built), 2)
-                self.assertNotIn(rs.FONT_ROOM, built[0])
-                self.assertIn(rs.FONT_ROOM, built[1])
-        finally:
-            gen.build = real
-
-    def test_cutter(self):
-        picture = np.zeros((9 * 64, 1536, 3), np.float32)
-        make = rs.cutter(self.BASE, picture, 64, self.FRAME, 2)
-        whole, cut = make(0), make(2)
-        self.assertEqual((whole['rows'], cut['rows']), (9, 7))
-        # the foot where it was, the animated row with the picture
-        self.assertEqual(whole['yoff'] + 32 * whole['rows'], cut['yoff'] + 32 * cut['rows'])
-        self.assertEqual(cut['clouds']['row'], whole['clouds']['row'] - 2)
-        self.assertEqual(cut['_picture'].shape[0], 7 * 64)
-        self.assertIsNone(make(whole['clouds']['row'] + 1))                   # never the clouds' row
-        self.assertIsNone(make(9))
-        # Hong Kong's windows from the top row when their first was cut
-        lit = rs.cutter({'lights': {'windows': {'rows': [1, 6]}, 'beacons': {'below': 400}}},
-                        picture, 64, self.FRAME, 2)
-        self.assertEqual(lit(0)['lights']['windows']['rows'], [2, 7])
-        self.assertEqual(lit(3)['lights']['windows']['rows'], [0, 4])
-
-    def test_cut_fitted(self):
-        import tempfile
-        built = []
-
-        def build(owner, src, tekken3, out, cfg):
-            built.append((cfg['rows'], list(gen.RESERVED)))
-            if cfg['rows'] > 7 and rs.WOLF in gen.RESERVED:
-                raise SystemExit('the pictures do not fit the high half of the VRAM')
-            out.write_bytes(pack([(b'VRAM', struct.pack('<I', 0))]))
-            return {'far_cells': f'24 x {cfg["rows"]}'}
-        real = gen.build
-        gen.build = build
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                temp = Path(tmp) / 'x.part'
-                make = rs.cutter(self.BASE, np.zeros((9 * 64, 1536, 3), np.float32), 64, self.FRAME, 2)
-                report, wolf, cfg, cut = rs.cut_fitted('panda', None, None, temp, make)
-                self.assertEqual((wolf, cut, cfg['rows']), ('free', 2, 7))
-                self.assertTrue(all(rs.WOLF in r for _, r in built))           # never on the wolf
-                # a picture that never fits off the wolf: as before, uncut
-                built.clear()
-                make = rs.cutter({'clouds': {'row': 0}}, np.zeros((9 * 64, 1536, 3), np.float32), 0,
-                                 self.FRAME, 2)
-                report, wolf, cfg, cut = rs.cut_fitted('panda', None, None, temp, make)
-                self.assertEqual((wolf, cut, cfg['rows']), ('used', 0, 9))
-        finally:
-            gen.build = real
 
 
 class Runtime(unittest.TestCase):
@@ -401,7 +329,8 @@ class Extras(unittest.TestCase):
                                       for i in range(w))
                         self.assertTrue(inside or covered, f'{path.name} {sid} frame {k}')
         if len(made) == 23:
-            self.assertEqual(seen, set(EXTRAS_MIN))
+            # ANI3 none since 2026-12 (the backgrounds' animations are weaves, T2AN)
+            self.assertEqual(seen, set(EXTRAS_MIN) - {b'ANI3'})
 
     def test_made_packs_objects(self):
         """The objects as the runtime takes them (objects_load): at most 6
@@ -597,7 +526,7 @@ class Bugfix(unittest.TestCase):
             g = dict(rs.sections(made.read_bytes())).get(b'T2GL')
             self.assertIsNotNone(g)
             n, rows, cols, period = struct.unpack_from('<4H', g)
-            self.assertEqual((n, rows, cols, period), (4, 8, 4, 2500))
+            self.assertEqual((n, rows, cols, period), (1, 8, 4, 2500))      # the dark mosaic's (2026-12-08)
 
     def test_glyphs(self):
         import t2_glyphs as g
@@ -638,20 +567,6 @@ class LastFive(unittest.TestCase):
     def tearDown(self):
         gen.RESERVED[:] = []
         gen.PALETTE_RAM = False
-
-    def test_own_cutter(self):
-        base = {'crop': [0, 40, 2000, 640], 'rows': 6, 'yoff': -40, 'weave': {'cell': [2, 15]},
-                'flicker': {'fires': [[1265, 575, 0.4]], 'rain': {'windows': [[1, 70, 9, 150], [1, 210, 9, 360]]}},
-                'lightning': {'windows': {'rects': [[1, 70, 9, 150], [1, 120, 9, 360]]}}, 'webs': {'at': [[985, 300, 60, 'tr']]}}
-        make = rs.own_cutter(base)
-        self.assertIs(make(0), base)
-        c = make(1)
-        self.assertEqual((c['crop'], c['rows'], c['yoff'], c['weave']['cell']), ([0, 140, 2000, 640], 5, -8, [1, 15]))
-        self.assertEqual(c['flicker']['rain']['windows'], [[1, 210, 9, 360]])          # 10 pixels left: gone
-        self.assertEqual(c['lightning']['windows']['rects'], [[1, 140, 9, 360]])       # clipped
-        self.assertEqual(base['rows'], 6)                                              # its own recipe kept
-        self.assertIsNone(make(3))                                                     # the web's row: no
-        self.assertIsNone(make(6))
 
     def test_palette_frames(self):
         vr = gen.Vram()
@@ -706,7 +621,7 @@ class LastFive(unittest.TestCase):
 
     def test_runtime_room(self):
         s = (ADDON / 'src/tekken2/tmst_tekken2_stages.c').read_text(encoding='utf-8')
-        self.assertIn('ANIMS_MAX = 32', s)
+        self.assertIn('ANIMS_MAX = 128', s)       # Akihabara's windy sky: 80, a cell each (2026-12)
 
     def test_runtime_parts(self):
         """Phase 2: the old fork's e454a7e runtime parts of the last five."""
@@ -727,53 +642,21 @@ class LastFive(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<h', parts[12][b'FTHR'], 16)[0], 6)        # tumbleweeds
         self.assertGreaterEqual(len(parts[12][b'FTHR']), 34)
         self.assertEqual(struct.unpack_from('<h', parts[14][b'FTHR'], 16)[0], 7)        # dandelions
-        gull = struct.unpack_from('<16h', parts[21][b'GULL'])
-        self.assertEqual(gull[13], 4)                                                     # spiders
-        self.assertTrue(0 < gull[14] <= gull[9])                                          # some on threads
+        # Eternal Darkness v2 (2026-12-07): bats in its GULL, no spiders (gull[13] 0)
+        self.assertGreaterEqual(len(parts[21][b'GULL']), 28)
         self.assertEqual(struct.unpack_from('<h', parts[12][b'GULL'], 26)[0], 3)         # lizards
         self.assertGreaterEqual(len(parts[21][b'FLIT']), 36)
 
 
 class WolfVariant(unittest.TestCase):
-    """A "wolf_cut" stage's two packs (the user's, 2026-11-08): stageNNw.ast,
-    its background's top cut, while Unknown fights; stageNN.ast whole."""
+    """Unknown's wolf: the runtime still takes a stageNNw.ast when there (the
+    user's, 2026-11-08); the Remake has none since 2026-12."""
 
     def tearDown(self):
         gen.RESERVED[:] = []
 
     def test_wolf_name(self):
         self.assertEqual(rs.wolf_name('stage21.ast'), 'stage21w.ast')
-
-    def test_full_fitted(self):
-        import tempfile
-        seen = []
-        cells = gen.pack.HIT_EFFECT_64_CELLS
-
-        def build(owner, src, tekken3, out, cfg, letters=True):
-            seen.append((list(gen.RESERVED), tuple(gen.pack.HIT_EFFECT_64_CELLS)))
-            if rs.WOLF in gen.RESERVED:
-                raise SystemExit('the pictures do not fit the high half of the VRAM')
-            rects = [(640, 512, 16, 64)] if letters else                 [(x, y, 16, 64) for x in range(0, 1024, 16) for y in range(512, 1024, 64)]
-            out.write_bytes(pack([(b'VRAM', struct.pack('<I', len(rects)) + b''.join(rect(*r, 1) for r in rects))]))
-            return {'far_cells': '20 x 6'}
-        real = gen.build
-        gen.build = build
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                temp = Path(tmp) / 'x.part'
-                report, wolf, cfg = rs.full_fitted('kazuya', None, None, temp, lambda cut: {'rows': 6 - cut})
-                self.assertEqual((wolf, cfg['rows']), ('used', 6))
-                self.assertIn(b'VRAM', dict(rs.sections(report['_pack'])))
-                self.assertFalse(temp.exists())
-                # the letters' room kept, from the palettes too, then given back
-                self.assertTrue(all(rs.FONT_ROOM in r and rs.FONT_ROOM in c for r, c in seen))
-                self.assertEqual(gen.pack.HIT_EFFECT_64_CELLS, cells)
-                # the letters left no place: none
-                gen.build = lambda *a: build(*a, letters=False)
-                self.assertIsNone(rs.full_fitted('kazuya', None, None, temp, lambda cut: {'rows': 6 - cut}))
-                self.assertEqual(gen.pack.HIT_EFFECT_64_CELLS, cells)
-        finally:
-            gen.build = real
 
     def test_runtime(self):
         s = (ADDON / 'src/tekken2/tmst_tekken2_stages.c').read_text(encoding='utf-8')
@@ -791,24 +674,18 @@ class WolfVariant(unittest.TestCase):
         self.assertEqual(gen.DATA['arcade']['alex']['yoff'], 16)
 
     def test_made_packs(self):
+        """Since 2026-12 one pack a stage: off the wolf's area, the letters a place."""
         made = ADDON / 'workspace/t2-stages/remake'
-        stages = sorted(gen.stage_of(k) for k in rs.WOLF_CUT)
-        paths = [made / f'stage{st:02d}.ast' for st in stages]
-        if not all(p.is_file() for p in paths):
+        paths = sorted(made.glob('stage[0-9][0-9].ast'))
+        if len(paths) < 23:
             self.skipTest('no Remake packs made here')
-        if b'T2OB' not in dict(rs.sections(paths[-1].read_bytes())):
+        if b'T2OB' not in dict(rs.sections(paths[0].read_bytes())):
             self.skipTest('the Classic copies (no tekken3.zip)')
+        self.assertEqual(sorted(made.glob('stage*w.ast')), [])
         for path in paths:
-            whole = path.read_bytes()
-            hers = path.with_name(rs.wolf_name(path.name))
-            if hers.is_file():
-                cut = hers.read_bytes()
-                self.assertEqual(rs.on_wolf(cut), 0, hers.name)
-                self.assertIsNotNone(rs.font_place(cut), hers.name)
-                self.assertIsNotNone(rs.font_place(whole, wolf=False), path.name)
-            else:
-                self.assertEqual(rs.on_wolf(whole), 0, path.name)
-                self.assertIsNotNone(rs.font_place(whole), path.name)
+            pack = path.read_bytes()
+            self.assertEqual(rs.on_wolf(pack), 0, path.name)
+            self.assertIsNotNone(rs.font_place(pack), path.name)
 
 
 class HongKongFloor(unittest.TestCase):
