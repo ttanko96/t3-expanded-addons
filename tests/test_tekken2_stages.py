@@ -55,6 +55,32 @@ def stage_files(with_pano=True):
     return tex, rec
 
 
+def wall_faces(tile):
+    """The wall's GT4s of a TILE section (tekken2_stages.wall_tiles()), in
+    order round the ring (from +z towards +x, as written per face before
+    the tiles sort them): [(4 corners (x, y, z), uv (8), clut, tpage)]."""
+    import math
+    size, count = struct.unpack_from('<2I', tile, 0)
+    assert (size, count) == (t2.TILE_SIZE, 256)
+    faces, o = [], 8
+    for _ in range(count):
+        slot, _, _, _, nv, n = struct.unpack_from('<4B2H', tile, o)
+        o += 8
+        verts = [struct.unpack_from('<3h', tile, o + 8 * i) for i in range(nv)]
+        o += 8 * nv
+        for _ in range(n):
+            header, kind, code, cull, four = struct.unpack_from('<I4B', tile, o)
+            assert (slot, header, kind, code, four) == (t2.WALL_SLOT, t2.GT4_HEADER, t2.GT4_KIND, t2.GT4_CODE, 4)
+            vi = tile[o + 8:o + 12]
+            uv = tuple(tile[o + 12:o + 20])
+            clut, tpage = struct.unpack_from('<2H', tile, o + 20)
+            faces.append(([verts[i] for i in vi], uv, clut, tpage))
+            o += 40
+    assert o == len(tile)
+    turn = lambda f: math.atan2(sum(c[0] for c in f[0]), sum(c[2] for c in f[0])) % (2 * math.pi)
+    return sorted(faces, key=turn)
+
+
 class FakeSource:
     def __init__(self, files):
         self.files = files
@@ -94,16 +120,29 @@ class Tekken2StagesTest(unittest.TestCase):
         magic, version, number, n, size = struct.unpack_from('<4s2H2I', pack, 0)
         self.assertEqual((magic, version, number, size), (b'ASTG', 3, 22, len(pack)))
         s = t2.sections(pack)
+        # issue #38: the panorama on a wall round the fight (TILE), the far
+        # background one colour over the whole screen: the panorama's top
         far = s['FARB']
-        cols, rows, ring, yoff, degrees, pitch = struct.unpack_from('<6h', far, 0)
-        # one row of cells, its end at y 160, then the ground's rows
-        self.assertEqual((cols, rows, ring, yoff, degrees * ring), (24, 1 + t2.GROUND_ROWS, 48, 160 - 32, 2880))
-        self.assertEqual((far[18], far[22]), (1, 1))                 # top and bottom bands on
-        kinds = far[24 + 4 * cols * rows:]
-        self.assertEqual(kinds[:ring * rows], bytes([0x31]) * ring + bytes([0x64]) * (ring * t2.GROUND_ROWS))
-        # a cell word as the engine's far_cell reads it: its slot's page and uv
-        d = struct.unpack_from('<H', far, 24)[0]
-        self.assertEqual((d & 3, d >> 2 & 3, d >> 8 & 15, d >> 12 & 3), (0, 0, 0, 2))
+        self.assertEqual(struct.unpack_from('<6h', far, 0), (1, 8, 1, 0, 45, 0))
+        top = t2.mean(PANO_CLUTS[c % 2][pano_index(c % 2, x, 0)] for c in range(24) for x in range(64))
+        self.assertEqual((far[12:15], far[15:18], far[19:22]), (bytes(top),) * 3)
+        self.assertEqual(far[56:64], bytes([0x74]) * 8)
+        faces = wall_faces(s['TILE'])
+        self.assertEqual(len(faces), 48)                            # 24 columns twice round, one row
+        lay = t2.layout(2)
+        v = t2.upper_half(s['VRAM'])
+        for k, (corners, uv, clut, tpage) in enumerate(faces):
+            for x, y, z in corners:
+                self.assertAlmostEqual((x * x + z * z) ** 0.5, lay['wall']['radius'], delta=1.5)
+            self.assertEqual(sorted({c[1] for c in corners}), [-lay['wall']['height'], 0])
+            # its cell as the engine samples the GT4: column k % 24, every other texel row the disc's
+            x0, y0 = (tpage & 15) * 64, 512 + (tpage >> 4 & 1) * 256
+            self.assertEqual((uv[2] - uv[0], uv[5] - uv[1]), (63, 63))
+            for x, y in ((5, 7), (40, 30), (63, 0)):
+                c = t2.sample(v, x0, y0, uv[0] + x, uv[1] + 2 * y, clut)
+                self.assertEqual(c, PANO_CLUTS[k % 2][pano_index(k % 2, x, y)], (k, x, y))
+        # the first face from straight ahead (+z) on
+        self.assertIn((0, -lay['wall']['height'], lay['wall']['radius']), faces[0][0])
         flor = s['FLOR']
         self.assertEqual(struct.unpack_from('<2hi', flor, 0), t2.FLOOR_PLAIN)
         self.assertEqual(len(flor), 5320)                           # as Tekken 3's
@@ -128,15 +167,38 @@ class Tekken2StagesTest(unittest.TestCase):
         # everything in the upper half
         t2.upper_half(s['VRAM'])
 
-    def test_pictures_read_back(self):
-        pack = t2.build(t2.stage_data(source(2), 2))
-        pics = t2.pictures(pack)
-        w, h, img = pics['panorama']
-        self.assertEqual((w, h), (24 * 64, 32))
+    def test_skirt_without_wall(self):
+        """A stage without a wall (none today, the code kept): the panorama
+        in the far background, its skirt (issue #38) under it, the plain
+        ground rows below."""
+        st = t2.stage_data(source(2), 2)
+        st['layout'] = dict(st['layout'], wall=None)
+        pack = t2.build(st)
+        s = t2.sections(pack)
+        far = s['FARB']
+        cols, rows, ring, yoff, degrees, pitch = struct.unpack_from('<6h', far, 0)
+        # one row of cells, its end at y 160, then the skirt and the ground's rows
+        self.assertEqual((cols, rows, ring, yoff, degrees * ring), (24, 1 + t2.GROUND_ROWS, 48, 160 - 32, 2880))
+        self.assertEqual((far[18], far[22]), (1, 1))                 # top and bottom bands on
+        kinds = far[24 + 4 * cols * rows:]
+        self.assertEqual(kinds[:ring * rows], bytes([0x31]) * (2 * ring) + bytes([0x64]) * (ring * (t2.GROUND_ROWS - 1)))
+        # a cell word as the engine's far_cell reads it: its slot's page and uv
+        d = struct.unpack_from('<H', far, 24)[0]
+        self.assertEqual((d & 3, d >> 2 & 3, d >> 8 & 15, d >> 12 & 3), (0, 0, 0, 2))
+        self.assertEqual(struct.unpack_from('<2I', s['TILE']), (t2.TILE_SIZE, 0))
+        # read back: the panorama's row, then the skirt (no transparent texel)
+        w, h, img = t2.pictures(pack)['panorama']
+        self.assertEqual((w, h), (24 * 64, 64))
         for place, x, y in ((0, 5, 7), (1, 40, 30), (3, 63, 0)):
             c = PANO_CLUTS[place % 2][pano_index(place % 2, x, y)]
             o = 3 * (y * w + place * 64 + x)
             self.assertEqual(img[o:o + 3], t2.rgb(c), (place, x, y))
+        self.assertNotIn(b'\xff\0\xff', [img[o:o + 3] for o in range(3 * 32 * w, 3 * 64 * w, 3)])
+
+    def test_pictures_read_back(self):
+        pack = t2.build(t2.stage_data(source(2), 2))
+        pics = t2.pictures(pack)
+        self.assertEqual(set(pics), {'floor'})          # the panorama is the wall's (TILE), not the far background's
         w, h, img = pics['floor']
         self.assertEqual((w, h), (1280, 1280))
         # tile i = row * 10 + column, turned (i % 4) quarters clockwise: its
