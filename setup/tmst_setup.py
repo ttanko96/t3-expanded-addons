@@ -24,7 +24,7 @@ gives numpy): started with another one, it starts itself again with that one.
                                      its own, with its progress; the Expanded's hook)
 """
 from __future__ import annotations
-import argparse, json, os, subprocess, sys
+import argparse, contextlib, json, os, re, struct, subprocess, sys, time
 from pathlib import Path
 import tmst_platform as platform
 
@@ -45,8 +45,79 @@ class SetupFailed(Exception):
     pass
 
 
+# The setup window's lines (setup.log): short, one per stage. Everything the
+# tools say besides (their own print()s, which picture did not fit where, the
+# sizes, a failure's traceback) goes to setup-details.log only (details()).
+DETAILS = STATE / 'setup-details.log'
+_screen = sys.stdout
+_details = None
+
+
+def detail(message: str) -> None:
+    """A line for setup-details.log only."""
+    if _details:
+        _details.write(message.rstrip() + '\n')
+        _details.flush()
+
+
 def log(message: str) -> None:
-    print(f'TMST setup: {message}', flush=True)
+    print(f'TMST setup: {message}', file=_screen, flush=True)
+    detail(f'== {message}')
+
+
+def open_details() -> None:
+    """setup-details.log again from empty (each run)."""
+    global _details
+    STATE.mkdir(parents=True, exist_ok=True)
+    _details = DETAILS.open('w', encoding='utf-8')
+
+
+@contextlib.contextmanager
+def details_only():
+    """The tools' own print()s into setup-details.log, not the window."""
+    if not _details:
+        yield
+        return
+    with contextlib.redirect_stdout(_details):
+        yield
+
+
+def took(t0: float) -> str:
+    s = int(time.monotonic() - t0)
+    return f'{s // 60}:{s % 60:02}'
+
+
+class StageProgress:
+    """A stage step's lines: the tool's own into setup-details.log, and for
+    the window one line per stage when its pack is written ("Morning Fields
+    ready (3 of 23)"), then a summary; a stage without its pack: "failed"."""
+    LINE = re.compile(r'Tekken (?:2 )?stage\s+(\d+) ([^:]+): (.*)')
+
+    def __init__(self, label: str, names):
+        self.label, self.names, self.ready, self.t0 = label, list(names), set(), time.monotonic()
+
+    def __call__(self, message: str) -> None:
+        detail(message)
+        m = self.LINE.match(message)
+        if m and ' bytes' in m[3] and int(m[1]) not in self.ready:     # its pack written
+            self.ready.add(int(m[1]))
+            log(f'{self.label}: {m[2].strip()} ready ({len(self.ready)} of {len(self.names)})')
+
+    def finish(self, files: list[str]) -> None:
+        made = {int(m[1]) for f in files if (m := re.search(r'stage(\d+)', f))}
+        for stage in sorted(made - self.ready):       # written as they were (no line of the tool's)
+            self.ready.add(stage)
+            log(f'{self.label}: {self.names[stage]} ready ({len(self.ready)} of {len(self.names)})')
+        failed = [n for s, n in enumerate(self.names) if s not in made]
+        for name in failed:
+            log(f'{self.label}: {name} FAILED')
+        log(f'{self.label}: {len(made)} of {len(self.names)} ready in {took(self.t0)}'
+            + (f', {len(failed)} failed (details: {DETAILS})' if failed else ''))
+
+    def failed(self, error) -> None:
+        import traceback
+        detail(traceback.format_exc())
+        log(f'{self.label}: FAILED ({error}). Details: {DETAILS}')
 
 
 def stamp(name: str) -> dict:
@@ -346,15 +417,15 @@ def tekken2_stages() -> None:
     out = ROOT / stages.OUT
     if have.get('stamp') == want and all((out / n).is_file() for n in have.get('files', [])):
         return
-    log('Tekken 2 stages: taking them from the disc (a minute or two)')
+    progress = StageProgress('Tekken 2 Classic', stages.NAMES)
+    log(f'Tekken 2 Classic: building {len(stages.NAMES)} stages from your Tekken 2 disc')
     try:
-        names = stages.convert(disc, out, say=log, previews=False)
-    except ImportError as error:                    # numpy (the floor's halves): python_packages
-        log(f'Tekken 2 stages: {error}; left out')
+        with details_only():
+            names = stages.convert(disc, out, say=progress, previews=False)
+    except (ImportError, DiscError, OSError, ValueError) as error:    # ImportError: numpy (python_packages)
+        progress.failed(error)
         return
-    except (DiscError, OSError, ValueError) as error:
-        log(f'Tekken 2 stages: {error}; left out')
-        return
+    progress.finish(names)
     save_stamp('tekken2-stages', {'stamp': want, 'files': names})
 
 
@@ -375,15 +446,15 @@ def tekken1_stages() -> None:
     out = ROOT / stages.OUT
     if have.get('stamp') == want and all((out / n).is_file() for n in have.get('files', [])):
         return
-    log('Tekken 1 stages: taking them from the disc (a minute)')
+    progress = StageProgress('Tekken 1 stages', stages.NAMES)
+    log(f'Tekken 1 stages: building {len(stages.NAMES)} stages from your Tekken 1 disc')
     try:
-        names = stages.convert(disc, out, say=log, previews=False)
-    except ImportError as error:                    # numpy (the floor's halves): python_packages
-        log(f'Tekken 1 stages: {error}; left out')
+        with details_only():
+            names = stages.convert(disc, out, say=progress, previews=False)
+    except (ImportError, DiscError, OSError, ValueError) as error:    # ImportError: numpy (python_packages)
+        progress.failed(error)
         return
-    except (DiscError, OSError, ValueError) as error:
-        log(f'Tekken 1 stages: {error}; left out')
-        return
+    progress.finish(names)
     save_stamp('tekken1-stages', {'stamp': want, 'files': names})
 
 
@@ -392,7 +463,7 @@ def tekken2_remake_pictures() -> None:
     patches in tools/data/t2-remake-patches (tools/t2_remake_patch.py),
     which only the Tekken 2 disc opens: again when the disc, the tool's
     VERSION or a patch changed or a picture is gone. A picture that does not
-    open: that stage's Remake on Tekken 2's own panorama (said)."""
+    open is said (its stage's Remake fails)."""
     sys.path.insert(0, str(ADDON / 'tools'))
     import hashlib
     from disc_image import DiscError
@@ -411,25 +482,47 @@ def tekken2_remake_pictures() -> None:
     out = ROOT / stages.OUT
     if have.get('stamp') == want and all((out / n).is_file() for n in have.get('files', [])):
         return
-    log('Tekken 2 Remake pictures: opening them with your Tekken 2 disc')
+    t0, total = time.monotonic(), len(patch.patch_files())
+    log(f'Tekken 2 Remake backgrounds: opening {total} with your Tekken 2 disc')
     try:
-        names = patch.apply(disc, out, say=log)
-    except ImportError as error:                    # numpy, Pillow: python_packages
-        log(f'Tekken 2 Remake pictures: {error}; left out')
+        with details_only():
+            names = patch.apply(disc, out, say=detail)
+    except (ImportError, DiscError, OSError, ValueError) as error:    # ImportError: numpy, Pillow
+        detail(f'{type(error).__name__}: {error}')
+        log(f'Tekken 2 Remake backgrounds: FAILED ({error}). Details: {DETAILS}')
         return
-    except (DiscError, OSError, ValueError) as error:
-        log(f'Tekken 2 Remake pictures: {error}; left out')
-        return
-    if len(names) < len(patch.patch_files()):
-        log(f'Tekken 2 Remake pictures: {len(names)} of {len(patch.patch_files())}; '
-            'the others’ stages on Tekken 2’s own panorama')
+    if len(names) < total:
+        log(f'Tekken 2 Remake backgrounds: {len(names)} of {total} opened, {total - len(names)} FAILED '
+            f'(this disc does not open them; details: {DETAILS})')
+    else:
+        log(f'Tekken 2 Remake backgrounds: {total} of {total} opened in {took(t0)}')
     save_stamp('tekken2-remake-pictures', {'stamp': want, 'files': names})
+
+
+STAGE_MEMORY = 1.5 * 2**30       # a Remake stage's process at most (Morning Fields: 1.43 GB, 2026-12-09)
+MEMORY_KEPT = 4 * 2**30          # left to the system and the player's programs
+
+
+def stage_workers(cpus: int | None = None, memory: int | None = None) -> int:
+    """How many Remake stages are built at once, each its own process: half
+    the processors (one a core where each runs two threads), at most 6, and
+    no more than the computer's memory holds beside MEMORY_KEPT (8 GB: 2,
+    16 GB: 6); at least 1. The total, not what is free now: free memory
+    comes and goes (the system lets go of its caches), and a stage short of
+    it is built again alone (t2_remake_stages.convert())."""
+    cpus = cpus if cpus is not None else os.cpu_count() or 2
+    memory = memory if memory is not None else platform.memory_total()
+    n = min(6, cpus // 2)
+    if memory:
+        n = min(n, int((memory - MEMORY_KEPT) // STAGE_MEMORY))
+    return max(1, n)
 
 
 def tekken2_remake_stages() -> None:
     """Tekken 2 Content's Stages, Remake: the 23 packs (tools/t2_remake_stages.py)
-    from the disc, tekken3.zip (the Expanded setup's) and the pictures: again
-    when any of them, the generator or its recipes changed or a pack is gone.
+    from the disc, tekken3.zip (the Expanded setup's) and the backgrounds:
+    again when any of them, the generator, its recipes or the backgrounds'
+    animations changed or a pack is gone; stage_workers() stages at once.
     Without tekken3.zip every stage is the Classic's pack (no Remake)."""
     sys.path.insert(0, str(ADDON / 'tools'))
     import hashlib
@@ -448,8 +541,10 @@ def tekken2_remake_stages() -> None:
     storm = remake.storm_pack(ROOT)          # the lightning's flashes and thunder (TTT1 Stages' stage 4)
     code = hashlib.sha256()
     for f in ('tools/t2_remake_stages.py', 'tools/t2_remake_stage.py', 'tools/t2_remake_disc.py',
-              'tools/data/t2_remake_stages.json'):
-        code.update((ADDON / f).read_bytes())
+              'tools/t2_remake_background.py', 'tools/data/t2_remake_stages.json',
+              'tools/data/t2_remake_backgrounds.json', 'tools/data/t2_remake_pictures.json',
+              *sorted(p.relative_to(ADDON).as_posix() for p in (ADDON / 'tools/t2_remake_wind').glob('*.py'))):
+        code.update(f.encode('utf-8') + (ADDON / f).read_bytes())
     want = {'version': remake.VERSION, 'code': code.hexdigest()[:16],
             'pictures': stamp('tekken2-remake-pictures').get('stamp'), 'classic': stamp('tekken2-stages').get('stamp'),
             'tekken3': {'path': str(tekken3), **file_stamp(tekken3)} if tekken3 else None,
@@ -460,26 +555,27 @@ def tekken2_remake_stages() -> None:
         return
     if not tekken3:
         # the arcade stages kept from an earlier build are not enough: the Remake reads the zip (issue #32)
-        log('Tekken 2 Remake stages: no tekken3.zip (the Expanded setup’s), the Classic’s packs in their place; '
-            'for the Remake give tekken3.zip (Tekken 3 arcade) to the Expanded setup again')
+        log("Tekken 2 Remake: no tekken3.zip (the Expanded setup's), so the Classic stages are used instead; "
+            "for the Remake give tekken3.zip (Tekken 3 arcade) to the Expanded setup again")
     if tekken3 and not storm:
-        log('Tekken 2 Remake stages: no TTT stage packs (TTT1 Stages), the lightning without flashes or thunder')
-    log('Tekken 2 Remake stages: building them (a few minutes)')
+        log('Tekken 2 Remake: no TTT stage packs (TTT1 Stages), so the lightning has no flashes or thunder')
+    progress = StageProgress('Tekken 2 Remake', stages.NAMES)
+    log(f'Tekken 2 Remake: building {len(stages.NAMES)} stages (a few minutes)')
     try:
-        names = remake.convert(disc, out, tekken3, say=log, storm=storm)
-    except ImportError as error:                    # numpy, Pillow: python_packages
-        log(f'Tekken 2 Remake stages: {error}; left out')
+        with details_only():
+            names = remake.convert(disc, out, tekken3, say=progress, storm=storm, workers=stage_workers())
+    except (ImportError, DiscError, OSError, ValueError, SystemExit) as error:     # the generator says SystemExit
+        progress.failed(error)
         return
-    except (DiscError, OSError, ValueError, SystemExit) as error:     # the generator says SystemExit
-        log(f'Tekken 2 Remake stages: {error}; left out')
-        return
+    progress.finish(names)
     save_stamp('tekken2-remake-stages', {'stamp': want, 'files': names})
 
 
 def tekken2_performance_stages() -> None:
-    """Tekken 2 Content's Stages, Performance: the Remake's packs with less
-    on them (tools/t2_performance_stages.py, issue #13): again when the Remake's
-    packs, the tool or its recipe changed or a pack is gone."""
+    """Tekken 2 Content's Stages, Performance: the Remake's packs with only
+    their background and the floor (tools/t2_performance_stages.py, issue
+    #13; a second for all 23): again when the Remake's packs, the tool or
+    its recipe changed or a pack is gone."""
     sys.path.insert(0, str(ADDON / 'tools'))
     import hashlib
     import t2_performance_stages as performance
@@ -487,7 +583,7 @@ def tekken2_performance_stages() -> None:
     out = ROOT / stages.OUT
     remade = stamp('tekken2-remake-stages')
     if not remade.get('files') or not all((out / n).is_file() for n in remade['files']):
-        log('Tekken 2 Performance stages: no Remake packs, skipped')
+        log('Tekken 2 Performance: no Remake stages, skipped')
         return
     code = hashlib.sha256()
     for f in ('tools/t2_performance_stages.py', 'tools/data/t2_performance_stages.json'):
@@ -496,24 +592,15 @@ def tekken2_performance_stages() -> None:
     have = stamp('tekken2-performance-stages')
     if have.get('stamp') == want and all((out / n).is_file() for n in have.get('files', [])):
         return
-    log('Tekken 2 Performance stages: making them from the Remake’s')
+    progress = StageProgress('Tekken 2 Performance', stages.NAMES)
+    log(f'Tekken 2 Performance: making {len(stages.NAMES)} stages from the Remake (background and floor only)')
     try:
-        # the stages losing pieces of their scenery: built again by the
-        # Remake's generator (its inputs: the disc, tekken3.zip, the storm)
-        import t2_remake_stages as remake
-        from disc_image import DiscError
-        disc, tekken3 = stages.find_disc(STATE), remake.tekken3_zip()
-        tiles = {}
-        if disc and tekken3:
-            log('Tekken 2 Performance stages: building the stages with less scenery again (a minute or two)')
-            try:
-                tiles = performance.scenery_tiles(out, disc, tekken3, remake.storm_pack(ROOT), say=log)
-            except (DiscError, SystemExit, ImportError) as error:     # the generator says SystemExit
-                log(f'Tekken 2 Performance stages: the scenery not built again ({error}): the Remake’s kept')
-        names = performance.convert(out, say=log, tiles=tiles)
-    except (OSError, ValueError, KeyError) as error:
-        log(f'Tekken 2 Performance stages: {error}; left out')
+        with details_only():
+            names = performance.convert(out, say=progress)
+    except (OSError, ValueError, KeyError, struct.error) as error:
+        progress.failed(error)
         return
+    progress.finish(names)
     save_stamp('tekken2-performance-stages', {'stamp': want, 'files': names})
 
 
@@ -668,6 +755,7 @@ def main() -> int:
                                env=dict(os.environ, TMST_SETUP_AGAIN='1'))
     if PACKAGES.is_dir() and str(PACKAGES) not in sys.path:
         sys.path.insert(0, str(PACKAGES))
+    open_details()
     try:
         for n, step in enumerate(STEPS, 1):
             print(f'TMST step {n}/{len(STEPS)}: {step.__name__}', flush=True)   # the setup window's progress
@@ -675,7 +763,9 @@ def main() -> int:
     except SetupFailed as error:
         log(str(error))
         return 1
-    log('done' if STEPS else 'nothing to make yet')
+    if STEPS:
+        log(f'every step in detail: {DETAILS}')
+    log('done' if STEPS else 'nothing to make yet')         # 'done': setup/tmst_gui.py looks for it
     return 0 if OPTIONS.no_build else build()
 
 

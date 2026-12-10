@@ -94,6 +94,7 @@ def main() -> int:
     for path in tracked_files():
         rel = path.relative_to(ADDON).as_posix()
         if rel.startswith(('dev/build/', '.git/')): continue
+        if not path.exists(): continue      # tracked, deleted in the working tree (not committed yet)
         if rel.startswith(PATCHES + '/'):
             if path.suffix != '.t2p': errors.append(f'{rel}: not a picture patch')
             else: patches.append(path)
@@ -106,7 +107,7 @@ def main() -> int:
         sys.path.insert(0, str(ADDON / 'tools'))
         try:
             import t2_remake_patch
-            errors += [f'{PATCHES}/{e}' for e in t2_remake_patch.check(patches)]
+            errors += [f'{PATCHES}/{e}' for e in t2_remake_patch.check(patches, complete=True)]
         except ImportError as error:    # numpy (the disc reader's)
             errors.append(f'{PATCHES}: cannot check ({error})')
 

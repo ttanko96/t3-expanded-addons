@@ -194,7 +194,7 @@ static int version_of(const char *word, int count) {
 /* What the engine holds for an arena: the game's own pack, the empty one, or
  * Tekken 2's stage n (0..22). */
 enum { HELD_NONE = -3, HELD_BLANK = -2, HELD_REAL = -1 };
-enum { NO_DIM = 0x80, CHASE_MAX = 8, CHASE_FRAMES = 8, BLEND_MAX = 64, ANIMS_MAX = 32 };   /* ANIMS_MAX: Eternal Darkness 15 (its lights in short runs) */
+enum { NO_DIM = 0x80, CHASE_MAX = 8, CHASE_FRAMES = 8, BLEND_MAX = 64, ANIMS_MAX = 128 };  /* ANIMS_MAX: Eternal Darkness 15 (its lights in short runs), Akihabara 80 (its windy sky, a cell each) */
 static const double TAU = 6.283185307179586;
 
 int __real_tekken3_stage_source(void);
@@ -312,6 +312,32 @@ static struct {
  * column 2 is the lamps' colour, column 0 LAMP_MAIN / 1024 of the way to it,
  * in RAM (0x8009E5C0) and the GTE, as Tekken 1's sunset (dusk_light()). */
 static int blend_f = -1;
+/* T2SN (the clean Remake's Great Wall, 2026-12-06): a sunset as Tekken 1's
+ * Monument Valley (src/tekken1/tmst_tekken1_stages.c): in "frames" frames of
+ * the stage (not in the pause; from the pack's load, the rounds go on) every
+ * listed palette from its day colours (A) to its evening ones (B), once,
+ * linearly; the fighters' light down to "dusk" (out of 128 a channel) with
+ * it. The palettes uploaded each step and every SUNSET_REFRESH frames after
+ * the end (a reloaded VRAM gets them back). u16 palettes, frames; u8 dusk[3],
+ * 0; each palette (u16 x, y), A[16], B[16]. */
+enum { SUNSET_MAX = 1024, SUNSET_REFRESH = 30 };
+static struct {
+    unsigned count, frames, clock, step;
+    int last;
+    int dusk[3];
+    uint16_t (*at)[2];
+    uint16_t (*a)[16], (*b)[16];
+} sun;
+static void sunset_clear(void) {
+    free(sun.at); free(sun.a); free(sun.b);
+    memset(&sun, 0, sizeof sun);
+    sun.last = -1;
+}
+/* 0 .. 1024: how far the sunset is; -1 none */
+static int sunset_f(void) {
+    if (!sun.count) return -1;
+    return (int)((uint64_t)(sun.clock < sun.frames ? sun.clock : sun.frames) * 1024u / sun.frames);
+}
 static const int LAMP_ORANGE[3] = { 210, 104, 24 }, LAMP_TEAL[3] = { 24, 160, 150 };
 enum { LAMP_MAIN = 256, COLOUR_MATRIX = 0x8009e5c0 };
 /* T2AN: the place (halfwords), the period, the entries (each a frame), the
@@ -692,6 +718,7 @@ static void fight_extras(void) {
     memset(&chase, 0, sizeof chase);
     memset(&blend, 0, sizeof blend);
     blend_f = -1;
+    sunset_clear();
     memset(mirror_at, 0, sizeof mirror_at);
     free(anim_data);
     anim_data = NULL;
@@ -759,6 +786,24 @@ static void fight_extras(void) {
                 memcpy(blend.b[p], o + 44 + 68u * p, 32);
             }
             tmst_log("tekken2: %s's lamps (orange, teal) from below on the fighters", names[fight]);
+        }
+    }
+    o = section(b, size, "T2SN", &len);
+    if (o && len >= 8) {
+        uint16_t h[2]; memcpy(h, o, 4);
+        if (h[0] && h[0] <= SUNSET_MAX && h[1] && len >= 8 + 68u * h[0] &&
+            (sun.at = malloc(4u * h[0])) != NULL && (sun.a = malloc(32u * h[0])) != NULL &&
+            (sun.b = malloc(32u * h[0])) != NULL) {
+            sun.count = h[0]; sun.frames = h[1];
+            for (int i = 0; i < 3; i++) sun.dusk[i] = o[4 + i];
+            for (unsigned p = 0; p < h[0]; p++) {
+                memcpy(sun.at[p], o + 8 + 68u * p, 4);
+                memcpy(sun.a[p], o + 12 + 68u * p, 32);
+                memcpy(sun.b[p], o + 44 + 68u * p, 32);
+            }
+            tmst_log("tekken2: %s's sunset, %u palettes in %u frames", names[fight], sun.count, sun.frames);
+        } else {
+            sunset_clear();
         }
     }
     o = section(b, size, "T2AN", &len);
@@ -1360,9 +1405,58 @@ static void switch_now(void) {
     psx_mod_write_half(ARENA, (uint16_t)switch_to);
 }
 
+/* T2SN's frame: a stage frame on, its palettes at this step (each change, and
+ * every SUNSET_REFRESH frames). */
+static void sunset_tick(void) {
+    if (!psx_mod_read_word(PAUSED) && sun.clock < sun.frames) sun.clock++;
+    int f = sunset_f();
+    if (f == sun.last && ++sun.step < SUNSET_REFRESH) return;
+    sun.last = f; sun.step = 0;
+    for (unsigned p = 0; p < sun.count; p++) {
+        uint16_t out[16];
+        for (unsigned i = 0; i < 16; i++) {
+            uint16_t a = sun.a[p][i], b = sun.b[p][i], col = a & 0x8000u;
+            if (!(a & 0x7fffu)) { out[i] = a; continue; }       /* the see-through black stays */
+            for (int ch = 0; ch < 15; ch += 5) {
+                int ca = a >> ch & 31, d = (b >> ch & 31) - ca;
+                col |= (uint16_t)(((ca + ((d * f + 512) >> 10)) & 31) << ch);
+            }
+            out[i] = col & 0x7fffu ? col : (uint16_t)(col | 0x0421u);   /* never black */
+        }
+        (void)psx_mod_gpu_high_vram_upload(sun.at[p][0], sun.at[p][1], 16, 1, out);
+    }
+}
+/* The fighters' light with T2SN's sunset, out of 128 a channel (128: none) */
+static int sunset_dusk(int channel) {
+    int f = sunset_f();
+    if (f < 0 || channel < 0 || channel > 2 || !drawn()) return 128;
+    return 128 - (128 - sun.dusk[channel]) * f / 1024;
+}
+/* ... their light's colour, as Tekken 1's dusk_light(): the arena's light
+ * entry's colour (matrix columns 0 and 2) times it, in RAM and the GTE */
+static void sunset_light(CPUState *cpu) {
+    int arena = (int16_t)psx_mod_read_half(ARENA);
+    if (arena < 0 || arena > 17) return;
+    uint32_t e = LIGHT_TABLE + LIGHT_ENTRY * (uint32_t)arena;
+    for (int i = 0; i < 3; i++) {
+        int c = psx_mod_read_byte(e + 10u - (uint32_t)i), m = sunset_dusk(i);     /* r, g, b */
+        psx_mod_write_half(COLOUR_MATRIX + 6u * i, (uint16_t)((c << 4) * m / 128));
+        psx_mod_write_half(COLOUR_MATRIX + 6u * i + 4u, (uint16_t)(((c >> 1) << 4) * m / 128));
+    }
+    uint16_t mx[9];
+    for (int i = 0; i < 9; i++) mx[i] = psx_mod_read_half(COLOUR_MATRIX + 2u * i);
+    cpu->gte_ctrl[16] = mx[0] | (uint32_t)mx[1] << 16;           /* SetColorMatrix */
+    cpu->gte_ctrl[17] = mx[2] | (uint32_t)mx[3] << 16;
+    cpu->gte_ctrl[18] = mx[4] | (uint32_t)mx[5] << 16;
+    cpu->gte_ctrl[19] = mx[6] | (uint32_t)mx[7] << 16;
+    cpu->gte_ctrl[20] = (uint32_t)(int32_t)(int16_t)mx[8];
+}
+
 /* From src/tekken2/tmst_tekken2_mirror.c, as the PS1's stage routine starts:
- * Hong Kong's lamps on the fighters (see blend_f), this frame's colour. */
+ * Hong Kong's lamps on the fighters (see blend_f), this frame's colour; a
+ * T2SN sunset's light instead where there is one. */
 void tmst_tekken2_lamp_light(CPUState *cpu) {
+    if (sun.count && drawn()) { sunset_light(cpu); return; }
     if (!blend.count || blend_f < 0 || !drawn()) return;
     int arena = (int16_t)psx_mod_read_half(ARENA);
     if (arena < 0 || arena > 17) return;
@@ -1398,6 +1492,7 @@ void tmst_tekken2_stage_entry(void) {
         }
     /* the extras' palettes and rounds (not in the pause: theirs) */
     if (tmst_tekken2_extras_on() && drawn()) tmst_tekken2_extras_tick();
+    if (sun.count && drawn()) sunset_tick();         /* T2SN's sunset */
     tmst_tekken1_layers_tick();                      /* Tekken 1's effects: a frame of the stage */
     switch_now();
 }
@@ -1554,7 +1649,8 @@ void __wrap_func_800826E8(CPUState *cpu) {
     /* Monument Valley's sunset darkens it (src/tekken1/tmst_tekken1_stages.c) */
     if ((cpu->pc == 0 || cpu->pc == 0x800826e8u) && cpu->gpr[31] >= 0x80039c00u && cpu->gpr[31] < 0x8003a400u &&
         drawn())
-        for (int k = 0; k < 3; k++) cpu->gpr[4 + k] = (uint32_t)((int)cpu->gpr[4 + k] * tmst_tekken1_dusk(k) / 128);
+        for (int k = 0; k < 3; k++)
+            cpu->gpr[4 + k] = (uint32_t)((int)cpu->gpr[4 + k] * tmst_tekken1_dusk(k) / 128 * sunset_dusk(k) / 128);
     /* FDIM's candlelight: tinted, its level wavering (three slow waves of
      * the vsync count), as the old fork's */
     if (tint[0] && (cpu->pc == 0 || cpu->pc == 0x800826e8u) && cpu->gpr[31] >= 0x80039c00u &&

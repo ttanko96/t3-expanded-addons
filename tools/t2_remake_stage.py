@@ -299,18 +299,48 @@ def rgb_of(c: np.ndarray) -> np.ndarray:
 def sixteen(img: np.ndarray) -> tuple[list[int], np.ndarray]:
     """16 colours for a 64 x 64 picture (median cut, then moved to the means
     of the texels they take) and its indices. Colour 0 shows nothing on the
-    PlayStation: black is 1, 1, 1."""
+    PlayStation: black is 1, 1, 1.
+
+    The same sums in the same order as the plain way (near = ((x[:, None] - pal[None]) ** 2).sum(2).argmin(1),
+    pal[k] = x[near == k].mean(0)), so bit for bit its answer, only faster:
+    the nearest colour worked out once per distinct texel colour (an
+    animation's frames share most of them), channel by channel, and each
+    colour's texels taken in their order from one stable sort."""
     q = Image.fromarray(img.astype(np.uint8)).quantize(16, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     pal = np.array((q.getpalette() + [0] * 48)[:48], float).reshape(16, 3)
     x = img.reshape(-1, 3).astype(float)
+    u, inv = np.unique(x, axis=0, return_inverse=True)
+    inv = inv.reshape(-1)
+    cols = [np.ascontiguousarray(u[:, c:c + 1]) for c in range(3)]
+    step = 4096                                 # distinct colours at a time (the sums in the cache)
+    d, t = np.empty((step, 16)), np.empty((step, 16))
+
+    def nearest(p: np.ndarray) -> np.ndarray:
+        out = np.empty(len(u), np.uint8)
+        for s in range(0, len(u), step):
+            e = min(s + step, len(u))
+            dd, tt = d[:e - s], t[:e - s]
+            np.subtract(cols[0][s:e], p[:, 0], out=dd)
+            dd *= dd
+            for c in (1, 2):
+                np.subtract(cols[c][s:e], p[:, c], out=tt)
+                tt *= tt
+                dd += tt
+            out[s:e] = dd.argmin(1)
+        return out[inv]
+
     for _ in range(12):
-        near = ((x[:, None] - pal[None]) ** 2).sum(2).argmin(1)
+        near = nearest(pal)
+        order = np.argsort(near, kind='stable')
+        xs = x[order]
+        ends = np.searchsorted(near[order], np.arange(17))
         for k in range(16):
-            if (near == k).any(): pal[k] = x[near == k].mean(0)
+            if ends[k + 1] > ends[k]:
+                pal[k] = xs[ends[k]:ends[k + 1]].mean(0)
     colours = bgr555(pal)
     colours[colours == 0] = 0x0421
     shown = rgb_of(colours)
-    idx = ((x[:, None] - shown[None]) ** 2).sum(2).argmin(1).reshape(img.shape[:2])
+    idx = nearest(shown).astype(np.intp).reshape(img.shape[:2])
     return [int(c) for c in colours], idx
 
 
@@ -501,10 +531,11 @@ def painted_webs(img: np.ndarray, spec: dict) -> np.ndarray:
 
 def weave_frames(pic: np.ndarray, spec: dict) -> tuple[tuple, list[np.ndarray], list[int]]:
     """"weave" {"cell": [row, column] of the far background, "radius",
-    "centre" [x, y] in it, "steps", "hold", "gone", "colour", "alpha"}: a
-    spider spinning its orb web in one cell of the picture: the frame
-    threads first, then the spiral round and round, the spider (a dark
-    speck with legs) where it is spinning; the web held a while, then
+    "centre" [x, y] in it, "steps", "hold", "gone", "colour", "alpha",
+    "spider" false: no spider}: a spider spinning its orb web in one cell
+    of the picture: the frame threads first, then the spiral round and
+    round, the spider (a dark speck with legs) where it is spinning; the
+    web held a while, then
     torn away and gone a while. Returns the cell, its (colours, indices)
     as shown first, and per frame of the loop its indices (in the same
     16 colours)."""
@@ -538,14 +569,15 @@ def weave_frames(pic: np.ndarray, spec: dict) -> tuple[tuple, list[np.ndarray], 
             img[legs] = img[legs] * 0.3 + np.array([20, 16, 14]) * 0.7
             img[body] = [14, 10, 10]
         return img
-    last = lambda n: pieces[n - 1][-1][-1] if n else (cx, cy)
+    spider = spec.get('spider', True)
+    last = lambda n: (pieces[n - 1][-1][-1] if n else (cx, cy)) if spider else None
     frames = [frame(n, last(n)) for n in cut]
     full = frame(len(pieces))
     hold = [full] * spec.get('hold', 30)
     torn = [frame(len(pieces), None, t) for t in (0.3, 0.6, 0.85)]
     gone = [frame(0)] * spec.get('gone', 12)
     loop = gone + frames + hold + torn
-    colours, _ = sixteen(np.concatenate([full, frame(len(pieces), (cx, cy))]))
+    colours, _ = sixteen(np.concatenate([full, frame(len(pieces), (cx, cy) if spider else None)]))
     shown = rgb_of(np.array(colours, np.uint16))
     idx = [((f.reshape(-1, 1, 3) - shown[None]) ** 2).sum(2).argmin(1).reshape(64, 64) for f in loop]
     return (row, col), colours, idx
@@ -558,19 +590,22 @@ def moon_over(img: np.ndarray, spec: dict, t: float, behind=None) -> np.ndarray:
     glow's waver over the frames): a pale disc, its seas faintly darker,
     the clouds over it hiding it as thick as they are (their light against
     the sky's, "sky" its brightness), lit at their edges near it; the glow
-    added round it, t the frame's phase (0: the shown picture)."""
+    added round it, t the frame's phase (0: the shown picture); "tall":
+    its texels this many to a pixel up (2: the Classic's frame, a row two
+    texels: round on the screen)."""
     h, w = img.shape[:2]
     cx, cy, r = spec['x'], spec['y'], spec.get('radius', 9)
     yy, xx = np.mgrid[0:h, 0:w].astype(float)
     dx = (xx - cx + w / 2) % w - w / 2
-    d = np.hypot(dx, yy - cy)
+    dy = (yy - cy) / spec.get('tall', 1)
+    d = np.hypot(dx, dy)
     lum = img @ np.array([0.3, 0.5, 0.2])
     cover = np.clip((lum - spec.get('sky', 18)) / spec.get('thick', 45), 0, 1)
     rnd = np.random.default_rng(spec.get('seed', 3))
     seas = np.zeros((h, w))
     for _ in range(5):
         sx, sy, sr = rnd.uniform(-0.5, 0.5) * r, rnd.uniform(-0.5, 0.5) * r, rnd.uniform(0.2, 0.45) * r
-        seas = np.maximum(seas, np.clip(1 - np.hypot(dx - sx, yy - cy - sy) / sr, 0, 1))
+        seas = np.maximum(seas, np.clip(1 - np.hypot(dx - sx, dy - sy) / sr, 0, 1))
     disc = np.clip(r + 0.5 - d, 0, 1)
     moon = np.array(spec.get('colour', [238, 234, 214]), float)[None, None] * (1 - 0.14 * seas)[..., None]
     a = (disc * (1 - 0.85 * cover))[..., None]
@@ -644,6 +679,7 @@ def far_background(cfg: dict, base: scene.FarBg, pic: np.ndarray, vr: Vram, sea:
     windows)."""
     rows, cols = pic.shape[0] // 64, pic.shape[1] // 64
     desc, cluts = [[0] * cols for _ in range(rows)], [[0] * cols for _ in range(rows)]
+    xy = [[(0, 0)] * cols for _ in range(rows)]        # each cell's indices in the VRAM (sunset_palettes())
     sea_row = (cfg.get('sea') or cfg.get('pool') or cfg.get('clouds') or cfg.get('water'))['row'] if sea is not None else -1
     # "clouds" "water": Cambodia's lake row animated as well, laid after
     # the cloud row (the two one rectangle, its picture after them)
@@ -669,7 +705,7 @@ def far_background(cfg: dict, base: scene.FarBg, pic: np.ndarray, vr: Vram, sea:
             start = None
         for c in range(cols):
             if c not in laid[r]:
-                desc[r][c], cluts[r][c] = desc[r][c - half], cluts[r][c - half]
+                desc[r][c], cluts[r][c], xy[r][c] = desc[r][c - half], cluts[r][c - half], xy[r][c - half]
                 continue
             if cfg.get('night'):        # nothing drawn (colour 0): the black band under it
                 colours, idx = [0] * 16, np.zeros((64, 64), np.uint16)
@@ -680,9 +716,10 @@ def far_background(cfg: dict, base: scene.FarBg, pic: np.ndarray, vr: Vram, sea:
             x, y, (cx, cy) = vr.picture(idx, colours, at=None if start is None else start + laid[r].index(c))
             if r in (sea_row, lake_row):
                 sea.append((idx, colours, (cx, cy), (x, y)))
-            desc[r][c], cluts[r][c] = cell_desc(x, y), (cy << 6 | cx >> 4)
+            desc[r][c], cluts[r][c], xy[r][c] = cell_desc(x, y), (cy << 6 | cx >> 4), (x, y)
     fb = copy.deepcopy(base)
     fb.cols, fb.rows, fb.desc, fb.cluts = cols, rows, desc, cluts
+    fb.cell_xy = xy
     # degrees of the turn the picture takes: the turn holds 0x2D000 /
     # degrees pixels (scene.farbg_commands), the kind map a cell each
     fb.degrees = cfg.get('degrees', 0x2D000 // (cols * 64))
@@ -893,9 +930,12 @@ def pool_frames(cells: list, spec: dict) -> list:
         # a shade lighter (lighter), fading as it widens
         # the palette colour nearest 26 brighter, 12..50 brighter; none such:
         # the same (a ring never shows as a white line on dark water)
+        # ("ring_step" the brightness wanted, "ring_range" the allowed: the
+        # Taj Mahal's monsoon night wants them plainer on the far water)
         step = lum[None] - lum[:, None]
-        want = np.abs(step - 26) + 0.02 * ((rgb[None] - rgb[:, None]) ** 2).sum(2) ** 0.5
-        want[(step < 12) | (step > 50)] = np.inf
+        lo, hi = spec.get('ring_range', [12, 50])
+        want = np.abs(step - spec.get('ring_step', 26)) + 0.02 * ((rgb[None] - rgb[:, None]) ** 2).sum(2) ** 0.5
+        want[(step < lo) | (step > hi)] = np.inf
         lighter = np.where(np.isfinite(want.min(1)), want.argmin(1), np.arange(16))
         drops = [(rnd.uniform(4, 60), rnd.uniform(w0 + 3, 62), int(rnd.integers(n))) for _ in range(rings)]
         fade = rnd.uniform(0, 1, (64, 64))
@@ -4331,7 +4371,16 @@ def beacon_frames(vr: Vram, with_steam: bool = False) -> tuple[tuple, list, tupl
             vr.slot += 1                                # not across the row's end
         return vr.picture(lamp, colours), vr.picture(puff, grey)
     shown = pair(frames[0], steam_picture(0))
-    pairs = [pair(frames[f], steam_picture(f)) for f in range(16)]
+    pairs = []
+    for f in range(16):
+        # (the add-on's) the frames past the VRAM, side by side (T2AN: the
+        # engine's own ANIM did not play them, the steam stood still)
+        with vr.ram():
+            at = vr.reserve(2) if vr.in_ram else None
+        if at is None:
+            pairs.append(pair(frames[f], steam_picture(f)))
+        else:
+            pairs.append((vr.picture(frames[f], colours, at=at), vr.picture(steam_picture(f), grey, at=at + 1)))
     return shown[0], [p[0] for p in pairs], shown[1]
 
 
@@ -5356,7 +5405,7 @@ def wall_rubble(at, size: float, light: dict, rnd, tex: str = 'wall_brick') -> l
 def beacon_tower(spec: dict, light: dict) -> list:
     """A beacon tower of the wall ("beacon_towers": [degrees, distance],
     "beacon_tower": "width" at its foot, "top" at its top, "height",
-    "fire" [width, height] of the flames, "smoke" [width, height],
+    "fire" [width, height] of the flames (false: none), "smoke" [width, height] (false: none),
     "level" their brightness): a square brick tower narrowing up, its
     door toward the fight, a stone ledge round its top and a deck with
     merlons round it, the signal fire burning on it (crossed
@@ -5398,19 +5447,21 @@ def beacon_tower(spec: dict, light: dict) -> list:
             c = [(px + ms / 2 * (sx * ux + sy * vx), y, pz + ms / 2 * (sx * uz + sy * vz))
                  for y in (-h, -h - mh) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
             out += box_faces(c, ['wall_brick'] * 6, light)[:-1]
-    fw, fh = spec.get('fire', [130, 170])
-    sw, sh = spec.get('smoke', [220, 520])
+    lit = spec.get('fire', [130, 170])            # false: no flames (the smoke still)
+    fw, fh = lit or [130, 170]
+    smoky = spec.get('smoke', [220, 520])         # false: no smoke either
+    sw, sh = smoky or [220, 520]
     level = spec.get('level', 0x80)
     for spin in (a + np.pi / 4, a - np.pi / 4):
         dx, dz = np.cos(spin), -np.sin(spin)
         q = [(cx - dx * fw / 2, -h - fh, cz - dz * fw / 2), (cx + dx * fw / 2, -h - fh, cz + dz * fw / 2),
              (cx - dx * fw / 2, -h + 6, cz - dz * fw / 2), (cx + dx * fw / 2, -h + 6, cz + dz * fw / 2)]
-        out += both_ways(dict(corners=[tuple(int(round(v)) for v in p) for p in q], tex='flags', rows=WALL_FLAME[0],
+        out += [] if not lit else both_ways(dict(corners=[tuple(int(round(v)) for v in p) for p in q], tex='flags', rows=WALL_FLAME[0],
                               cols=WALL_FLAME[1], var=0, colors=[(level,) * 3] * 4, added=True))
         y0 = -h - 0.6 * fh
         q = [(cx - dx * sw / 2, y0 - sh, cz - dz * sw / 2), (cx + dx * sw / 2, y0 - sh, cz + dz * sw / 2),
              (cx - dx * sw / 2, y0, cz - dz * sw / 2), (cx + dx * sw / 2, y0, cz + dz * sw / 2)]
-        out += both_ways(dict(corners=[tuple(int(round(v)) for v in p) for p in q], tex='smoke', rows=(0, 63), var=0,
+        out += [] if not smoky else both_ways(dict(corners=[tuple(int(round(v)) for v in p) for p in q], tex='smoke', rows=(0, 63), var=0,
                               colors=[(spec.get('smoke_level', 0x60),) * 3] * 4, added=True))
     return out
 
@@ -6095,7 +6146,11 @@ def glass_light(spec: dict, patch, patch_tex: str = 'stained', shaft_tex: str = 
     "level"}): the stained picture laid along the way from the window
     (its head toward the fight's middle), added, and the beam it comes down
     in, leaning out and up toward the window (patch_tex, shaft_tex: the
-    Pagoda's daylight at its doors instead)."""
+    Pagoda's daylight at its doors instead). "tint" [r, g, b] (the add-on's:
+    the Pagoda's moonlit door) the light's colour, the patch's and the beam's.
+    """
+    tint = spec.get('tint', [1, 1, 1])
+    tinted = lambda level: tuple(min(255, int(round(level * k))) for k in tint)
     a = np.radians(patch[0])
     cx, cz = polar(patch[:2])
     w, ln = patch[2], patch[3]
@@ -6107,17 +6162,24 @@ def glass_light(spec: dict, patch, patch_tex: str = 'stained', shaft_tex: str = 
     if wound(q, (cx, 1000, cz)) is not q:
         q, uv = [q[i] for i in (1, 0, 3, 2)], [uv[i] for i in (1, 0, 3, 2)]
     out = [dict(corners=[tuple(int(round(v)) for v in c) for c in q], tex=patch_tex, rows=(0, 63), var=0, uv=uv,
-                colors=[(spec.get('level', 0x80),) * 3] * 4, added=True, under=True)] if patch_on else []
+                colors=[tinted(spec.get('level', 0x80))] * 4, added=True, under=True)] if patch_on else []
     sh = spec.get('shaft')
     if sh:
         # in lengths: the GPU draws nothing over 1024 x 512 pixels, near
+        # "cross" (the add-on's, the Church's light from the ceiling,
+        # 2026-12-08): the beam twice, the second across the first, so it
+        # is a beam from every side (a straight-down one, "out" 0)
         up, far, n = sh.get('height', 1800), sh.get('out', 900), sh.get('pieces', 6)
-        at = lambda k, side: p(far * k / n, side * (0.45 + 0.2 * k / n) * w, -2 - (up - 2) * k / n)
-        for k in range(n):
-            q = [at(k + 1, -1), at(k + 1, 1), at(k, -1), at(k, 1)]
-            v0, v1 = round(63 * (1 - (k + 1) / n)), round(63 * (1 - k / n))
-            out += both_ways(dict(corners=[tuple(int(round(v)) for v in c) for c in q], tex=shaft_tex, rows=(v0, v1),
-                                  var=0, colors=[(sh.get('level', 0x80),) * 3] * 4, added=True))
+        for turn in ((0, 1) if sh.get('cross') else (0,)):
+            ux, uz = (rx, rz) if not turn else (tx, tz)
+            vx, vz = (tx, tz) if not turn else (-rx, -rz)
+            at = lambda k, side: (cx + ux * far * k / n + vx * side * (0.45 + 0.2 * k / n) * w, -2 - (up - 2) * k / n,
+                                  cz + uz * far * k / n + vz * side * (0.45 + 0.2 * k / n) * w)
+            for k in range(n):
+                q = [at(k + 1, -1), at(k + 1, 1), at(k, -1), at(k, 1)]
+                v0, v1 = round(63 * (1 - (k + 1) / n)), round(63 * (1 - k / n))
+                out += both_ways(dict(corners=[tuple(int(round(v)) for v in c) for c in q], tex=shaft_tex, rows=(v0, v1),
+                                      var=0, colors=[tinted(sh.get('level', 0x80))] * 4, added=True))
     return out
 
 
@@ -6150,9 +6212,16 @@ def window_skies(cfg: dict, pic: np.ndarray, fb, vr: Vram) -> list:
     "levels" the glass flaring up toward blue white and its glow spilt on
     the wall round it ("glow" pixels, "spill" how much), the cells that
     changes drawn anew. Returns (desc, cluts) per flash ("variants": the
-    level each shows), as FARV wants them (bolt_skies())."""
+    level each shows), as FARV wants them (bolt_skies()).
+    "ram" true (the add-on's, Eternal Darkness, 2026-12-07): the lit cells'
+    pictures and palettes kept out of the VRAM, in cfg["_lit_windows"] for
+    T2LW (lit_windows_section()): the runtime puts them over the cells' own
+    while a flash is and back after; FARV's skies then the plain ones."""
     from PIL import ImageFilter
     spec = cfg['lightning']
+    ram = bool(spec.get('ram'))
+    if ram and not RESERVED:
+        raise SystemExit('lightning "ram": only in the add-on packs')
     w = spec['windows']
     rows, cols = pic.shape[0] // 64, pic.shape[1] // 64
     sat, lum = pic.max(2) - pic.min(2), pic.mean(2)
@@ -6187,9 +6256,16 @@ def window_skies(cfg: dict, pic: np.ndarray, fb, vr: Vram) -> list:
                 part = lit[64 * r:64 * r + 64, 64 * c:64 * c + 64]
                 if np.abs(part - pic[64 * r:64 * r + 64, 64 * c:64 * c + 64]).max() > 10:
                     colours, idx = sixteen(part)
+                    if ram:
+                        cells[r, c] = (colours, idx)
+                        continue
                     x, y, clut = vr.picture(idx, colours)
                     cells[r, c] = (cell_desc(x, y), clut)
         skies.append(cells)
+    if ram:
+        cfg['_lit_windows'] = {'levels': skies, 'variants': list(spec['variants']),
+                               'cells': sorted(set().union(*[set(s) for s in skies]))}
+        return [([list(row) for row in fb.desc], [list(row) for row in fb.cluts]) for _ in spec['variants']]
     out = []
     for v in spec['variants']:
         desc = [list(row) for row in fb.desc]
@@ -6198,6 +6274,47 @@ def window_skies(cfg: dict, pic: np.ndarray, fb, vr: Vram) -> list:
             desc[r][c], cluts[r][c] = d, cy << 6 | cx >> 4
         out.append((desc, cluts))
     return out
+
+
+def lit_windows_section(cfg: dict, fb, vr: Vram, reloc) -> bytes:
+    """T2LW (the add-on's, window_skies() "ram"): the lightning's lit cells
+    out of the VRAM. u16 cells, levels, variants, 0; u8 per variant (FARV's
+    bolt) its level, padded to 4; per cell u16 x, y of its picture (16 x 64
+    halfwords, the VRAM's) and x, y of its palette (where the relocation put
+    it); then per cell its own pixels and palette (to put back), then per
+    level its lit ones (the own where that level leaves it). The runtime
+    (src/tekken2/tmst_tekken2_extras.c, lit_windows_tick()) uploads them."""
+    lw = cfg['_lit_windows']
+    cells, levels = lw['cells'], lw['levels']
+    lit = set(cells)
+    at = lambda x, y: (reloc.map[x // 16, y][0] * 16 + x % 16, reloc.map[x // 16, y][1])
+    head, data = [], []
+    for r, c in cells:
+        d = fb.desc[r][c]
+        x, y = (d >> 8 & 15) * 64 + (d & 3) * 16, (d >> 12 & 3) * 256 + (d >> 2 & 3) * 64
+        cl = fb.cluts[r][c]
+        cx, cy = (cl & 63) * 16, cl >> 6
+        # the cell's picture and palette its own: no other cell may show them
+        for rr in range(len(fb.desc)):
+            for cc in range(len(fb.desc[rr])):
+                if (rr, cc) not in lit and (fb.desc[rr][cc] == d or fb.cluts[rr][cc] == cl):
+                    raise SystemExit(f'lightning "ram": cell {(r, c)} shares its picture or palette with {(rr, cc)}')
+        if y < 512 or y + 64 > 1024:
+            raise SystemExit(f'lightning "ram": cell {(r, c)} not in the high half ({x}, {y})')
+        head.append(struct.pack('<4H', x, y, *at(cx, cy)))
+        data.append(vr.v[y:y + 64, x:x + 16].astype('<u2').tobytes() + vr.v[cy, cx:cx + 16].astype('<u2').tobytes())
+    for cells_of in levels:
+        for k, (r, c) in enumerate(cells):
+            if (r, c) not in cells_of:
+                data.append(data[k])                    # this level leaves it as it is
+                continue
+            colours, idx = cells_of[r, c]
+            idx = np.asarray(idx).astype(np.uint16)
+            pix = idx[:, 0::4] | idx[:, 1::4] << 4 | idx[:, 2::4] << 8 | idx[:, 3::4] << 12
+            data.append(pix.astype('<u2').tobytes() + np.asarray(colours, np.uint16).astype('<u2').tobytes())
+    var = bytes(lw['variants'])
+    return (struct.pack('<4H', len(cells), len(levels), len(var), 0) + var + bytes(-len(var) % 4)
+            + b''.join(head) + b''.join(data))
 
 
 def church_walls(spec: dict) -> list:
@@ -8116,14 +8233,15 @@ def palette_run(vr: Vram, y: int, palettes: list) -> int:
     return y
 
 
-def palette_frames(vr: Vram, row: int, frames: list) -> list:
+def palette_frames(vr: Vram, row: int, frames: list, ram: bool | None = None) -> list:
     """An animation's frames of palettes (the shown run on row): each a
     run under it on the low half (palette_run(): the relocation moves it),
     or, in the add-on's packs (RESERVED), past the VRAM, one row of a RAM
     band each (Vram.ram(): (x, y) its place; tools/t2_remake_stages.py
     frames_out() takes it into T2AN), off the high half's palette room;
-    only while PALETTE_RAM (the last five: the Pagoda's packs as they were)."""
-    if not RESERVED or not PALETTE_RAM or len(frames) > 64:
+    only while PALETTE_RAM (the last five: the Pagoda's packs as they were),
+    or ram (True: past the VRAM whatever PALETTE_RAM is)."""
+    if not RESERVED or not (PALETTE_RAM if ram is None else ram) or len(frames) > 64:
         return [palette_run(vr, row - 1 - f, pals) for f, pals in enumerate(frames)]
     w = 16 * len(frames[0])
     at = vr._ram_run((w + 15) // 16)
@@ -9253,7 +9371,29 @@ def eagle_sections(spec: dict, buttes: list, picture, reloc, arc, tree_perch=Non
 SHIP_STAGE = 202
 
 
-def ship_pictures(vr: Vram) -> dict:
+def foam_frames(spec: dict) -> list[np.ndarray]:
+    """The ship's foam ("wake": "frames", "seed"): 64 x 64 intensities 0..15
+    per frame, round and round; u along the ship (the picture repeated
+    along each strip), the foam drifting toward u 0 (aft) and churning; v
+    0 the strip's top (nothing), 63 the waterline (most)."""
+    n = spec.get('frames', 16)
+    rnd = np.random.default_rng(spec.get('seed', 23))
+    vv, uu = np.mgrid[0:64, 0:64].astype(float)
+    comps = [(int(rnd.integers(1, 7)), rnd.uniform(-3, 3), int(rnd.integers(1, 3)), rnd.uniform(0, 2 * np.pi),
+              rnd.uniform(0.5, 1)) for _ in range(12)]
+    out = []
+    for f in range(n):
+        tau = 2 * np.pi * f / n
+        noise = sum(a * np.cos(2 * np.pi * (ku * uu + kv * vv) / 64 + w * tau + ph) for ku, kv, w, ph, a in comps)
+        noise = (noise - noise.min()) / (np.ptp(noise) + 1e-9)
+        top = 64 * (0.15 + 0.35 * noise)                       # the foam's ragged top
+        body = np.clip((vv - top) / 10, 0, 1)
+        lit = body * (0.35 + 0.65 * np.clip((noise - 0.25) * 2, 0, 1)) * (0.55 + 0.45 * vv / 63)
+        out.append(np.clip(np.round(lit * 15), 0, 15).astype(np.uint16))
+    return out
+
+
+def ship_pictures(vr: Vram, spec: dict | None = None) -> dict:
     """Its paint at dusk (the dusk in the paint, the lit windows as bright
     as they are; the faces lit nearly evenly): "hull" (grey, a row of portholes, black below a
     white line at the waterline), "house" (white, two rows of windows, some
@@ -9298,7 +9438,19 @@ def ship_pictures(vr: Vram) -> dict:
     img[22:32] = (130, 34, 30)
     out['funnel'] = img
     out['lamp'] = np.full((64, 64, 3), (255, 48, 36), float)
-    return {k: vr.picture(*sixteen(np.clip(v, 0, 255))[::-1]) for k, v in out.items()}
+    pictures = {k: vr.picture(*sixteen(np.clip(v, 0, 255))[::-1]) for k, v in out.items()}
+    wake = (spec or {}).get('wake')
+    if wake:
+        # the foam: added on the water (its colours with the semi-transparency
+        # bit), a ramp of the dusk's pink white; its frames past the VRAM
+        frames = foam_frames(wake)
+        tint = np.array(wake.get('colour', [176, 156, 158]), float)
+        colours = [0] + [0x8000 | int(bgr555(tint * (k / 15) ** 1.2)) for k in range(1, 16)]
+        shown = vr.picture(frames[0], colours)
+        places = [shown[:2]] + [vr.frame(fr, None, clut=shown[2])[:2] for fr in frames[1:]]
+        pictures['foam'] = shown
+        pictures['_foam_places'] = places
+    return pictures
 
 
 def ship_model(spec: dict) -> list[list[dict]]:
@@ -9342,7 +9494,37 @@ def ship_model(spec: dict) -> list[list[dict]]:
     box(rest, L - 660, L - 600, -1760, -1700, 30, 'lamp', top='lamp', piece=400)
     box(rest, -L + 560, -L + 600, -1760, -1600, 20, 'funnel', top=None, piece=400)
     box(rest, -L + 550, -L + 610, -1810, -1760, 30, 'lamp', top='lamp', piece=400)
-    return [hull, house, rest]
+    if not spec.get('wake'):
+        return [hull, house, rest]
+    # the wake ("wake"): upright strips of foam at the waterline, seen from
+    # either side, fading ("fade" per corner) to nothing at their far end:
+    # the bow's foam heaped round the stem, the bow waves and the stern's
+    # (Kelvin's 19.5 degrees) spreading aft, the churned wash behind
+    w = spec['wake']
+    wake, spread = [], np.tan(np.radians(w.get('angle', 19.5)))
+    def strip(pts, heights, fades):
+        """pts [(x, z)] from aft forward, the strip's height and brightness at each."""
+        for (xa, za), (xb, zb), ha, hb, fa, fb in zip(pts, pts[1:], heights, heights[1:], fades, fades[1:]):
+            wake.append(dict(corners=[(xa, -ha, za), (xb, -hb, zb), (xa, 8.0, za), (xb, 8.0, zb)], tex='foam',
+                             inside=None, fade=[fa, fb, fa, fb]))
+    def arm(x0, z0, length, h0, h1, f0, steps, side):
+        d = np.linspace(length, 0, steps + 1)                     # aft first
+        strip([(x0 - t, side * (z0 + spread * t)) for t in d], list(np.linspace(h1, h0, steps + 1)),
+              list(np.linspace(0, f0, steps + 1)))
+    bow_h, arm_h, wash_h = w.get('bow', 110), w.get('arms', 55), w.get('wash', 70)
+    for side in (-1, 1):
+        # the bow's heap: round the stem, a little outside the hull
+        stem = [(L - 900, 420), (L - 500, 348), (L - 200, 218), (L + 70, 0)]
+        strip([(x, side * z) for x, z in stem], [bow_h * 0.35, bow_h * 0.6, bow_h * 0.85, bow_h], [0.55, 0.8, 0.95, 1.0])
+        arm(L - 300, 425, w.get('bow_length', 3000), arm_h, 8, 0.85, 6, side)
+        arm(-L, 360, w.get('length', 7500), arm_h * 0.9, 6, 0.8, 8, side)
+    # the wash: three strips straight aft of the stern, the outer ones parting
+    length = w.get('wash_length', 6000)
+    d = np.linspace(length, 0, 9)
+    for k in (-1, 0, 1):
+        strip([(-L + 80 - t, k * (230 + 0.08 * t)) for t in d], list(np.linspace(12, wash_h, 9)),
+              list(np.linspace(0, 1.0 if k == 0 else 0.8, 9)))
+    return [hull, house, rest, wake]
 
 
 def ship_prims(faces: list[dict], pictures: dict, light: dict) -> tuple[list, list]:
@@ -9361,6 +9543,15 @@ def ship_prims(faces: list[dict], pictures: dict, light: dict) -> tuple[list, li
         tpage = (x >> 6) | (y & 0x100) >> 4 | (y & 0x200) << 2
         uv = [(u0, v0), (u0 + 63, v0), (u0, v0 + 63), (u0 + 63, v0 + 63)]
         pts = list(f['corners'])
+        if 'fade' in f:
+            # the wake's foam: added (blending mode 1), both windings (either
+            # side, the ship turned round), its brightness by the corners
+            cols = [tuple([int(round(0x80 * k))] * 3) for k in f['fade']]
+            ids = [vid(p) for p in pts]
+            for order in ((0, 1, 2, 3), (1, 0, 3, 2)):
+                prims.append(AddedPrim(GT4, 'GT4', tuple(ids[i] for i in order), tuple(uv[i] for i in order),
+                                       cy << 6 | cx >> 4, tpage | 1 << 5, tuple(cols[i] for i in order)))
+            continue
         c = [np.array(p) for p in pts]
         n = np.cross(c[1] - c[0], c[2] - c[0])
         if np.linalg.norm(n) < 1e-6: n = np.cross(c[3] - c[1], c[2] - c[1])
@@ -9389,8 +9580,14 @@ def ship_sections(spec: dict, pictures: dict, reloc, arc) -> list:
     objs += struct.pack('<I', len(models)) + b''.join(struct.pack('<2B3H', m, 0, spec.get('rank', 1022), 128, 0)
                                                      for m in range(len(models)))
     ship = struct.pack('<7h', spec['lane'], spec['from'], spec['to'], spec['speed'], *spec['wait'], spec.get('y', 0))
-    return [(b'OBJS', objs), (b'ROTT', struct.pack('<4096I', *arc.word(scene.ROT_TABLE, 4096, 'I'))),
-            (b'OBJA', struct.pack('<2H', SHIP_STAGE, 0)), (b'SHIP', ship)]
+    out = [(b'OBJS', objs), (b'ROTT', struct.pack('<4096I', *arc.word(scene.ROT_TABLE, 4096, 'I'))),
+           (b'OBJA', struct.pack('<2H', SHIP_STAGE, 0)), (b'SHIP', ship)]
+    if spec.get('wake'):
+        # the foam's frames, round and round (mode 0)
+        (fx, fy), places = pictures['_foam_places'][0], pictures['_foam_places']
+        out.append((b'ANI2', struct.pack('<6H', fx, fy, 16, 64, spec['wake'].get('period', 6), len(places))
+                    + b''.join(struct.pack('<2H', *pl) for pl in places) + struct.pack('<H', 0)))
+    return out
 
 
 # --- the gulls -----------------------------------------------------------------
@@ -9821,9 +10018,31 @@ def flash_picture(vr: Vram, cfg: dict) -> tuple:
     inside = np.abs(xx - 31.5) < half
     soft = np.clip((half - np.abs(xx - 31.5)) / 5, 0, 1) * np.clip((62 - yy) / 6, 0, 1)
     bars = (np.abs(xx - 31.5) < 1.6) | (np.abs(np.abs(xx - 31.5) - 12) < 1.2) | (np.abs(yy - 30) < 1.4) | (np.abs(yy - 46) < 1.2)
+    spec = cfg['scenery'].get('flash', {})
+    if spec.get('mosaic'):
+        # "mosaic" [[r, g, b], ...] (the add-on's, the Church's mosaic glass,
+        # 2026-12-08): the window's own coloured pieces in their lead as the
+        # flash throws them on the floor, irregular (nearest of scattered
+        # points), "white" of the flash's pale blue mixed in
+        rnd = np.random.default_rng(spec.get('seed', 7))
+        pts = rnd.uniform(0, 64, (spec.get('pieces', 34), 2))
+        d = np.sqrt((xx[..., None] - pts[:, 0]) ** 2 + (yy[..., None] - pts[:, 1]) ** 2)
+        order = np.sort(d, 2)
+        nearest = d.argmin(2)
+        lead = order[..., 1] - order[..., 0] < 1.6
+        hues = np.array(spec['mosaic'], float)[rnd.integers(len(spec['mosaic']), size=len(pts))]
+        white = spec.get('white', 0.3)
+        pane = hues[nearest] * (1 - white) + np.array(spec.get('colour', [150, 164, 210]), float) * white
+        k = soft * inside * np.where(lead, 0.12, 1.0)
+        rgb = np.asarray(Image.fromarray(np.clip(pane * k[..., None], 0, 255).astype(np.uint8)).filter(
+            ImageFilter.GaussianBlur(0.8)), float)
+        x, y, (cx, cy) = added_picture(rgb, vr)
+        cfg['_flit'] = [int(c) for c in vr.v[cy, cx:cx + 16]]
+        vr.v[cy, cx:cx + 16] = 0
+        return x, y, (cx, cy)
     k = soft * inside * np.where(bars, 0.15, 1.0) * (0.85 + 0.15 * (yy / 63))
     img = np.asarray(Image.fromarray(np.clip(k * 255, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.2)), float) / 255
-    rgb = img[..., None] * np.array(cfg['scenery'].get('flash', {}).get('colour', [150, 164, 210]), float)
+    rgb = img[..., None] * np.array(spec.get('colour', [150, 164, 210]), float)
     x, y, (cx, cy) = added_picture(rgb, vr)
     cfg['_flit'] = [int(c) for c in vr.v[cy, cx:cx + 16]]
     vr.v[cy, cx:cx + 16] = 0
@@ -10046,6 +10265,123 @@ def stage_of(owner: str) -> int:
     return DATA['arcade'][owner].get('stage', DATA['owners'].get(owner))
 
 
+def _smooth(x, lo, hi):
+    t = np.clip((x - lo) / (hi - lo), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+# The sunset's sky, top to the horizon (t 0..1 of the way): Tekken 1's
+# Monument Valley's colours (violet over orange), a rose band between
+SUNSET_SKY = ((0.0, (92, 62, 128)), (0.5, (170, 86, 118)), (0.8, (226, 112, 82)), (1.0, (248, 150, 70)))
+
+
+def sunset_palettes(cfg: dict, fb, vr, skip: set) -> list:
+    """"sunset" (the clean Remake's Great Wall, 2026-12-06; T2SN, played by
+    src/tekken2/tmst_tekken2_stages.c as Tekken 1's Monument Valley's
+    sunset): every palette's evening colours, [(clut word, day colours,
+    evening colours)]. The panorama's: its cells drawn with their day
+    palettes, that picture graded (the sky by its height, from "sky" stops
+    (t 0 the top, 1 the horizon) keeping its own light and shade; the
+    land darker and warmer ("land" gains); a glow round the sun ("sun" x
+    texel, else the warmest part of the horizon; "glow" its strength,
+    "sun_width" texels), every colour of a palette then the mean of its
+    texels there. Every other palette (the floor, the scenery, the extras'
+    pictures) times "floor"; a fire's colours (bright, saturated, red to
+    yellow) stay lit. skip: palettes left as they are (animated ones)."""
+    spec = cfg['sunset']
+    rgb_of_pal = lambda w: rgb_of(vr.v[w >> 6, (w & 63) * 16:(w & 63) * 16 + 16].astype(np.uint16))
+    rows, cols = fb.rows, fb.cols
+    idx = {}
+    img = np.zeros((64 * rows, 64 * cols, 3))
+    for r in range(rows):
+        for c in range(cols):
+            x, y = fb.cell_xy[r][c]
+            words = vr.v[y:y + 64, x:x + 16].astype(np.uint16)
+            ix = np.stack([words >> s & 15 for s in (0, 4, 8, 12)], -1).reshape(64, 64)
+            idx[r, c] = ix
+            img[64 * r:64 * r + 64, 64 * c:64 * c + 64] = rgb_of_pal(fb.cluts[r][c])[ix]
+    h, w = img.shape[:2]
+    lum = img @ np.array([0.3, 0.59, 0.11])
+    green = img[..., 1] - np.maximum(img[..., 0], img[..., 2])
+    skyw = _smooth(lum, *spec.get('sky_lum', (135, 185))) * (1 - _smooth(green, 0, 20))
+    rowsky = skyw.mean(1)
+    hor = spec.get('horizon') or (int(np.nonzero(rowsky > 0.5)[0].max()) + 1 if (rowsky > 0.5).any() else h // 2)
+    yy = np.arange(h, dtype=float)
+    stops = spec.get('sky', SUNSET_SKY)
+    t = np.clip(yy / hor, 0, 1)
+    grad = np.stack([np.interp(t, [s[0] for s in stops], [s[1][k] for s in stops]) for k in range(3)], -1)
+    # the sky's colour by its day colour, not its place: the day sky's mean
+    # colour row by row (top to the horizon) is a scale, each colour the
+    # row it is nearest; the same day colour so the same evening one in
+    # every cell (no seams between the cells' palettes)
+    have = skyw[:hor].sum(1) > 4
+    refc = ((img[:hor] * skyw[:hor, :, None]).sum(1) / np.maximum(skyw[:hor].sum(1), 1e-3)[:, None])[have]
+    refy = np.nonzero(have)[0]
+    uniq, inv = np.unique(img.reshape(-1, 3), axis=0, return_inverse=True)
+    d2 = ((uniq[:, None, :] - refc[None, :, :]) ** 2).sum(-1)
+    wt = np.exp(-(d2 - d2.min(1, keepdims=True)) / 36.0)        # between the nearest rows (no steps)
+    yhat = (wt * refy[None, :]).sum(1) / wt.sum(1)
+    ulum = uniq @ np.array([0.3, 0.59, 0.11])
+    rlum = (wt * (refc @ np.array([0.3, 0.59, 0.11]))[None, :]).sum(1) / wt.sum(1)
+    ugrad = np.stack([np.interp(np.clip(yhat / hor, 0, 1), [s[0] for s in stops], [s[1][k] for s in stops])
+                      for k in range(3)], -1)
+    usky = ugrad * np.clip(ulum / np.maximum(rlum, 1), 0.8, 1.2)[:, None]
+    sky = usky[inv.ravel()].reshape(img.shape)
+    land = img * np.array(spec.get('land', (0.58, 0.42, 0.40)))
+    sx = spec.get('sun')
+    if sx is None:
+        band = slice(max(0, hor - h // 8), hor)
+        warm = (img[band, :, 0] - img[band, :, 2] + lum[band]).mean(0)
+        k = 96
+        warm = np.convolve(np.concatenate([warm[-k:], warm, warm[:k]]), np.ones(k) / k, 'same')[k:-k]
+        sx = int(warm.argmax())
+    dx = (np.arange(w) - sx + w / 2) % w - w / 2
+    g = np.exp(-(dx[None, :] / spec.get('sun_width', 300)) ** 2) * np.exp(-((yy[:, None] - hor) / (0.25 * h)) ** 2)
+    glow = np.array(spec.get('glow_colour', (255, 150, 60))) * spec.get('glow', 0.4)
+    sky = sky + g[..., None] * glow
+    land = land + g[..., None] * glow * 0.35
+    # "warm": the glow by the day colour too (where the day sky is already
+    # peach, toward the sun): a colour's own, so no step between the cells
+    warmth = _smooth(img[..., 0] - img[..., 2], *spec.get('warm_range', (40, 100))) * skyw
+    sky = sky + warmth[..., None] * np.array(spec.get('glow_colour', (255, 150, 60))) * spec.get('warm', 0.0)
+    graded = np.clip(sky * skyw[..., None] + land * (1 - skyw[..., None]), 0, 255)
+    print(f'sunset: horizon row {hor} of {h}, sun at x {sx} of {w}', flush=True)
+    sums = {}
+    for (r, c), ix in idx.items():
+        word = fb.cluts[r][c]
+        s, n = sums.setdefault(word, (np.zeros((16, 3)), np.zeros(16)))
+        cell = graded[64 * r:64 * r + 64, 64 * c:64 * c + 64].reshape(-1, 3)
+        np.add.at(s, ix.ravel(), cell)
+        np.add.at(n, ix.ravel(), 1)
+    out = []
+    floor_gain = np.array(spec.get('floor', (0.80, 0.62, 0.54)))
+    words = set()
+    for kind, x, y, rw, rh, *_ in vr.rects:
+        if kind == 'clut' and y < 512:
+            words |= {yy_ << 6 | cx >> 4 for yy_ in range(y, y + rh) for cx in range(x - x % 16, x + rw, 16)}
+    for word in sorted(words - skip):
+        day = vr.v[word >> 6, (word & 63) * 16:(word & 63) * 16 + 16].astype(np.uint16)
+        rgb = rgb_of(day)
+        if word in sums:
+            s, n = sums[word]
+            new = np.where(n[:, None] > 0, s / np.maximum(n, 1)[:, None], rgb * np.array(spec.get('land', (0.58, 0.42, 0.40))))
+        else:
+            mx, mn = rgb.max(1), rgb.min(1)
+            sat = (mx - mn) / np.maximum(mx, 1)
+            fire = _smooth(mx, 170, 220) * _smooth(sat, 0.4, 0.6) * ((rgb[:, 0] >= rgb[:, 1]) & (rgb[:, 1] >= rgb[:, 2]))
+            new = rgb * floor_gain * (1 - fire[:, None]) + rgb * fire[:, None]
+        eve = bgr555(new) | (day & 0x8000)
+        eve = np.where((day & 0x7FFF) == 0, day, np.where((eve & 0x7FFF) == 0, eve | 0x0421, eve)).astype(np.uint16)
+        out.append((word, [int(v) for v in day], [int(v) for v in eve]))
+    if spec.get('_preview'):
+        eve_img = np.zeros_like(img)
+        lut = {wd: rgb_of(np.array(e, np.uint16)) for wd, _, e in out}
+        for (r, c), ix in idx.items():
+            eve_img[64 * r:64 * r + 64, 64 * c:64 * c + 64] = lut.get(fb.cluts[r][c], rgb_of_pal(fb.cluts[r][c]))[ix]
+        Image.fromarray(np.concatenate([img, eve_img], 0).clip(0, 255).astype(np.uint8)).save(spec['_preview'])
+    return out
+
+
 def build(owner: str, src, tekken3: Path, out: Path, cfg: dict | None = None) -> dict:
     """src: the disc (tools/tekken2_stages.py Source: entry()); cfg: the
     recipe (default the owner's; classic_cfg()'s for the add-on's frame)."""
@@ -10082,16 +10418,20 @@ def build(owner: str, src, tekken3: Path, out: Path, cfg: dict | None = None) ->
     hk = hk_lights(cfg, pic) if cfg.get('lights') else None
     pg = pagoda_lights(cfg, pic) if cfg.get('flicker') else None
     own = lights[0] if lights else hk[0] if hk else pg[0] if pg else None
-    weave = None
-    if cfg.get('weave'):
+    weave = []
+    # "weave": one cell's animation, or a list of them (each its own ANIx)
+    weaves = cfg['weave'] if isinstance(cfg.get('weave'), list) else [cfg['weave']] if cfg.get('weave') else []
+    woven = []
+    for wspec in weaves:
         # Eternal Darkness's spider spinning its web: a cell of its own
-        cell, wcolours, widx = weave_frames(pic, cfg['weave'])
+        cell, wcolours, widx = weave_frames(pic, wspec)
         own = dict(own or {})
         if cell in own:
             raise SystemExit(f'weave: cell {cell} is a lit one (a candle or a window), take another')
         own[cell] = ([c or 0x0421 for c in wcolours], widx[0])
+        woven.append((wspec, cell, widx))
     fb = far_background(cfg, st.farbg, pic, vr, sea, own)
-    if cfg.get('weave'):
+    for wspec, cell, widx in woven:
         d = fb.desc[cell[0]][cell[1]]
         wx, wy = (d >> 8 & 15) * 64 + (d & 3) * 16, 512 + (d >> 12 & 3) * 256 + (d >> 2 & 3) * 64
         if RESERVED:
@@ -10107,7 +10447,7 @@ def build(owner: str, src, tekken3: Path, out: Path, cfg: dict | None = None) ->
                 # (the add-on's: the frames past the VRAM, T2AN)
                 made[key] = (wx, wy) if k == 0 else vr.frame(ix, None, clut=wclut)[:2]
             places.append(made[key])
-        weave = ((wx, wy), places)
+        weave.append(((wx, wy), places, wspec))
         print(f'weave: {len(made)} pictures, {len(places)} frames')
     if pg:
         # the Pagoda's lights: the eyes' palettes one run, the candles' another
@@ -10120,13 +10460,18 @@ def build(owner: str, src, tekken3: Path, out: Path, cfg: dict | None = None) ->
                 # (the add-on's, a stage whose long runs find no room) the
                 # palettes in runs of PG_CHUNK, each its own row and animation
                 parts = []
+                # the frames past the VRAM: under the shown runs they would
+                # land on the next chunk's shown run (row - 1 - f), its
+                # cells drawn with another's palettes
+                if len(frames[0]) > PG_CHUNK and len(frames) > 64:
+                    raise SystemExit(f'flicker: {len(frames)} frames in short runs (64 at most)')
                 for j in range(0, len(frames[0]), PG_CHUNK):
                     r0 = row - j // PG_CHUNK
                     palette_run(vr, r0, frames[0][j:j + PG_CHUNK])
                     for k, (r, c) in enumerate(cells[j:j + PG_CHUNK]):
                         fb.cluts[r][c] = r0 << 6 | k
                     parts.append((r0, len(frames[0][j:j + PG_CHUNK]),
-                                  palette_frames(vr, r0, [f[j:j + PG_CHUNK] for f in frames])))
+                                  palette_frames(vr, r0, [f[j:j + PG_CHUNK] for f in frames], ram=True)))
                 pg_runs.append(parts)
                 continue
             palette_run(vr, row, frames[0])
@@ -10171,13 +10516,21 @@ def build(owner: str, src, tekken3: Path, out: Path, cfg: dict | None = None) ->
         if cfg.get('lightning') else None
     # "floor_base": another arcade stage's floor grid and its light (kind 2:
     # a light at the fighters' midpoint, the floor dark toward its edges)
-    fl_base = scene.Stage(arc, cfg['floor_base']).floor if 'floor_base' in cfg else st.floor
+    fl_base = scene.Stage(arc, cfg['floor_base']).floor if cfg.get('floor_base') is not None else st.floor
     fl = floor(fl_base, vram, rec, vr, cfg.get('floor_tufts'), cfg.get('grade', {}).get('floor', cfg.get('floor_tint')),
                cfg.get('floor_recolour'), cfg.get('floor_flowers'), cfg.get('floor_chase'), cfg.get('floor_puddles'), cfg.get('floor_roll'),
                cfg.get('floor_grains'), cfg.get('floor_blend'))
+    # "floor_fog": the floor's fog by depth (kind 0) set (0: none, the floor
+    # evenly lit to its far edge, as the picture's sand behind it: the Beach)
+    if cfg.get('floor_fog') is not None:
+        fl.fog = int(cfg['floor_fog'])
+    # "floor_light" (the add-on's): the floor's light kind set (0: fog by depth, with
+    # floor_fog 0 evenly lit as drawn; floor_base's kind 2 darkens toward the edges)
+    if cfg.get('floor_light') is not None:
+        fl.kind = int(cfg['floor_light'])
     mote = dust(cfg['dust'], vr) if cfg.get('dust') else None
     feathers = eagle_picture(vr) if cfg.get('eagle') else None
-    paint = ship_pictures(vr) if cfg.get('ship') else None
+    paint = ship_pictures(vr, cfg['ship']) if cfg.get('ship') else None
     birds = cfg.get('gulls') or cfg.get('crows') or cfg.get('drones') or cfg.get('magpies') or cfg.get('bats') or         cfg.get('cranes') or cfg.get('doves') or cfg.get('egrets') or cfg.get('vultures')
     plumage = pigeon_picture(vr) if cfg.get('gulls', {}).get('pigeons') else \
         gull_picture(vr, tuple(cfg['gulls'].get('beak', (228, 188, 52)))) if cfg.get('gulls') else crow_picture(vr) if cfg.get('crows') else \
@@ -10353,10 +10706,17 @@ def build(owner: str, src, tekken3: Path, out: Path, cfg: dict | None = None) ->
         extra.append((b'ANI2', struct.pack('<6H', sx, sy, 16, 64, cfg['scenery'].get('fog', {}).get('period', decode.ANIM_PERIOD),
                                            len(frames)) + b''.join(struct.pack('<2H', fx, fy) for fx, fy, _ in frames)
                       + struct.pack('<H', 0)))
-    if weave:
-        # ANI3: the web being spun, round and round (mode 0)
-        (wx, wy), places = weave
-        extra.append((b'ANI3', struct.pack('<6H', wx, wy, 16, 64, cfg['weave'].get('period', 30), len(places))
+    for (wx, wy), places, wspec in weave:
+        if len(set(places)) == 1:
+            continue            # every frame the same picture: nothing to play
+        # ANI3: the web being spun, round and round (mode 0); a second and a
+        # third cell in the ANIx left free
+        sid = next((s for s in (b'ANI3', b'ANI2', b'ANI4') if s not in {e[0] for e in extra}), None)
+        if sid is None and RESERVED:
+            sid = b'ANI3'       # (the add-on's: its frames past the VRAM, each its own T2AN entry)
+        if sid is None:
+            raise SystemExit('weave: no ANIx left for another cell')
+        extra.append((sid, struct.pack('<6H', wx, wy, 16, 64, wspec.get('period', 30), len(places))
                       + b''.join(struct.pack('<2H', *pl) for pl in places) + struct.pack('<H', 0)))
     if getattr(fl, 'chase', None):
         # T2CH (issue #12; src/tekken2/tmst_tekken2_stages.c): the running
@@ -10375,6 +10735,19 @@ def build(owner: str, src, tekken3: Path, out: Path, cfg: dict | None = None) ->
         extra.append((b'T2BL', struct.pack('<4H', len(fl.blend), spec.get('first', 0), spec.get('last', 15), spec.get('add', 17))
                       + b''.join(struct.pack('<2H', *at(*pl)) + struct.pack('<16H', *a) + struct.pack('<16H', *b)
                                  for pl, a, b in fl.blend)))
+    if cfg.get('sunset'):
+        # T2SN (2026-12-06): the sunset's palettes where the relocation put
+        # them, day and evening colours; the palettes others animate left out
+        if pg or hk or lights:
+            raise SystemExit('sunset: not with palette-animated lights (theirs would overwrite it)')
+        skip = {y << 6 | x >> 4 for x, y in (getattr(fl, 'chase', None) or ((), []))[1]}
+        skip |= {y << 6 | x >> 4 for (x, y), _, _ in (getattr(fl, 'blend', None) or [])}
+        pals = [(w_, a, b) for w_, a, b in sunset_palettes(cfg, fb, vr, skip) if (w_ & 63, w_ >> 6) in reloc.map]
+        dusk = cfg['sunset'].get('dusk', (96, 64, 51))
+        extra.append((b'T2SN', struct.pack('<2H4B', len(pals), cfg['sunset'].get('frames', 1800), *dusk, 0)
+                      + b''.join(struct.pack('<2H', (reloc.map[w_ & 63, w_ >> 6][0]) * 16, reloc.map[w_ & 63, w_ >> 6][1])
+                                 + struct.pack('<16H', *a) + struct.pack('<16H', *b) for w_, a, b in pals)))
+        print(f'sunset: {len(pals)} palettes, {cfg["sunset"].get("frames", 1800)} frames')
     if flutter:
         (sx, sy, _), places = flutter
         extra.append((b'ANIM', struct.pack('<6H', sx, sy, 16, 64, cfg['banners'].get('period', 6), len(places))
@@ -10412,6 +10785,9 @@ def build(owner: str, src, tekken3: Path, out: Path, cfg: dict | None = None) ->
             farv += b''.join(struct.pack('<%dH' % fb.cols, *row) for row in desc)
             farv += b''.join(struct.pack('<%dH' % fb.cols, *[reloc.clut(c) for c in row]) for row in cluts)
         extra.append((b'FARV', farv))
+        if cfg.get('_lit_windows'):
+            extra.append((b'T2LW', lit_windows_section(cfg, fb, vr, reloc)))
+            print(f'lightning: {len(cfg["_lit_windows"]["cells"])} lit cells out of the VRAM (T2LW)')
         like = like_pack(cfg['lightning']['like'])
         if like.is_file():
             b = like.read_bytes()

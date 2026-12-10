@@ -1,0 +1,28 @@
+{
+ "about": "Tekken 2 Content's Stages, Remake: the backgrounds (tools/t2_remake_patch.py), each a patch tools/data/t2-remake-patches/<name>.t2p that only the Tekken 2 disc opens. The user's own pictures (2026-12, generated from text prompts alone), 180 degrees, as the game uses them: 1536 texels wide (24 cells, twice round) and 64 x rows high, the source's two ends cross-faded over fade pixels first (LANCZOS). A crop: a piece of a picture's full-size source (its texel box times scale) that the stage's animation reads at full size.",
+ "pictures": {
+  "grand-canyon.png":       {"stage": 0,  "rows": 8},
+  "grand-canyon-pines.png": {"stage": 0,  "crop": [1290, 1426, 305, 470], "scale": [4, 2]},
+  "szechwan-fields.png":    {"stage": 1,  "rows": 6},
+  "morning-fields.png":     {"stage": 2,  "rows": 8},
+  "new-york-city.png":      {"stage": 3,  "rows": 8},
+  "church-sanctuary.png":   {"stage": 4,  "rows": 6},
+  "hong-kong-rooftop.png":  {"stage": 5,  "rows": 5, "fade": 32},
+  "pagoda-temple.png":      {"stage": 6,  "rows": 6},
+  "serene-forest.png":      {"stage": 7,  "rows": 8},
+  "akihabara.png":          {"stage": 8,  "rows": 7},
+  "the-great-wall.png":     {"stage": 9,  "rows": 6},
+  "cambodian-wetlands.png": {"stage": 10, "rows": 4},
+  "athens.png":             {"stage": 11, "rows": 5},
+  "nowhere-desert.png":     {"stage": 12, "rows": 8},
+  "launch-pad.png":         {"stage": 13, "rows": 6},
+  "hills.png":              {"stage": 14, "rows": 8},
+  "kyoto-at-sunset.png":    {"stage": 15, "rows": 6},
+  "taj-mahal.png":          {"stage": 16, "rows": 8},
+  "beach.png":              {"stage": 17, "rows": 8},
+  "london-ruins.png":       {"stage": 18, "rows": 8},
+  "arizona-desert.png":     {"stage": 19, "rows": 6},
+  "korean-temple.png":      {"stage": 20, "rows": 8},
+  "eternal-darkness.png":   {"stage": 21, "rows": 4}
+ }
+}

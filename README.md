@@ -49,7 +49,7 @@ Free camera view during any paused match, as well as the ability to take your ow
 - **Panel (START):** ZOOM, FOCUS and BLUR (depth of field: the fighters sharp, or a sharp band), FILTER (14: black &
   white, sepia, noir, vintage, high contrast, cold, warm, teal & orange, duotone, poster, night vision, scanlines,
   negative), FRAME (8: letterbox, polaroid, film strip, vignette, T3E Red, T3E Black, CRT TV, comic; the T3E frames
-  carry the T3E logo and Tekken 3's own letters), RESET.
+  carry the Expanded logo and Tekken 3's own letters), RESET.
 - ✕ take a photo · △ hide the HUD · ○ back to the pause menu, the fight exactly as it was.
 - Photos are saved as PNG at the renderer's resolution (16:9 with its sides) in `addons\tmst\screenshots\`
   (`photo_YYYYMMDD_HHMMSS.png`).
@@ -447,5 +447,6 @@ default). Restart the game after switching a mod.
 an adaptation of MAME's C352 by R. Belmont and superctr (BSD-3-Clause, [licenses/MAME-BSD-3-Clause.txt](licenses/MAME-BSD-3-Clause.txt)).
 The add-on's lettering is Fira Sans Medium by The Mozilla Foundation and Telefonica S.A. (SIL Open Font License 1.1,
 [tools/data/fonts/OFL.txt](tools/data/fonts/OFL.txt)), drawn into `src/core/tmst_ui_font_data.c` by `tools/ui_font.py` (in the repository, not in the release ZIPs).
-The Tekken 2 Remake's backgrounds (`tools/data/t2-remake-patches/`) are painted over Tekken 2's panoramas; they are
-kept as patches mixed with a key made from the Tekken 2 disc's own data, so they open only with your disc.
+The Tekken 2 Remake's backgrounds (`tools/data/t2-remake-patches/`) are new pictures of the author's own, made from
+text descriptions alone; they are kept as patches mixed with a key made from the Tekken 2 disc's own data, so they
+open only with your disc.

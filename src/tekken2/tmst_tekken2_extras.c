@@ -47,6 +47,7 @@ int tmst_tekken2_extras_on(void);
 void tmst_tekken2_extras_draw(const CPUState *cpu);
 static void glass_load(const uint8_t *b, long size);     /* T2GL, below */
 static void glass_clear(void);
+static void lit_windows_tick(void);                      /* T2LW, below */
 static int glass_on(void);
 static void own_tiles_load(const uint8_t *b, long size);  /* T2TL, below */
 static void own_tiles_clear(void);
@@ -171,6 +172,18 @@ static struct {
     unsigned light_frames;
     uint8_t thunder_of[SOUNDS_MAX];
 } s_storm;
+/* T2LW (2026-12-07, Eternal Darkness): the lightning's lit cells kept out
+ * of the VRAM (tools/t2_remake_stage.py lit_windows_section()): while a
+ * flash is, its level's pictures and palettes put over the cells' own, the
+ * own put back after; FARV's skies then the plain ones, not drawn again. */
+enum { LW_BLOCK = 16 * 64 + 16 };       /* halfwords: a cell's picture, then its palette */
+static struct {
+    unsigned n, nlev, nvar;
+    uint8_t lev[BOLTS_MAX];
+    uint16_t (*at)[4];                  /* per cell: picture x, y; palette x, y */
+    uint16_t *data;                     /* per cell its own block, then per level each cell's lit one */
+    int shown;                          /* the level up now, -1 the own */
+} s_lw;
 /* THND: kept for the session once read (the audio thread plays from it) */
 static struct { uint8_t *data; uint32_t size; unsigned n; uint32_t frames[SOUNDS_MAX]; const int16_t *pcm[SOUNDS_MAX]; } s_thnd;
 
@@ -217,6 +230,9 @@ void tmst_tekken2_extras_clear(void) {
     memset(&s_obj, 0, sizeof s_obj);
     free(s_storm.far);
     memset(&s_storm, 0, sizeof s_storm);
+    free(s_lw.at); free(s_lw.data);
+    memset(&s_lw, 0, sizeof s_lw);
+    s_lw.shown = -1;
     glass_clear();
     own_tiles_clear();
 }
@@ -294,6 +310,27 @@ static void storm_load(const uint8_t *b, long size) {
     s_thnd.data = copy; s_thnd.size = tlen;
     memcpy(s_thnd.frames, frames, sizeof frames); memcpy(s_thnd.pcm, pcm, sizeof pcm);
     s_thnd.n = n;
+}
+
+/* T2LW: u16 cells, levels, variants, 0; u8 a level per variant (padded to
+ * 4); u16 x, y, palette x, y per cell; the blocks. Only with the lightning. */
+static void lit_windows_load(const uint8_t *b, long size) {
+    uint32_t len = 0;
+    const uint8_t *o = section(b, size, "T2LW", &len);
+    if (!o || len < 8 || !s_storm.npat) return;
+    uint16_t h[4]; memcpy(h, o, 8);
+    unsigned n = h[0], nlev = h[1], nvar = h[2], vpad = (nvar + 3u) & ~3u;
+    if (!n || n > 256 || !nlev || nlev > BOLTS_MAX || !nvar || nvar > BOLTS_MAX) return;
+    size_t blocks = (size_t)n * (1u + nlev);
+    if (len < 8u + vpad + 8u * n + 2u * LW_BLOCK * blocks) return;
+    s_lw.at = malloc(8u * n);
+    s_lw.data = malloc(2u * LW_BLOCK * blocks);
+    if (!s_lw.at || !s_lw.data) { free(s_lw.at); free(s_lw.data); s_lw.at = NULL; s_lw.data = NULL; return; }
+    memcpy(s_lw.lev, o + 8, nvar);
+    memcpy(s_lw.at, o + 8 + vpad, 8u * n);
+    memcpy(s_lw.data, o + 8 + vpad + 8u * n, 2u * LW_BLOCK * blocks);
+    s_lw.n = n; s_lw.nlev = nlev; s_lw.nvar = nvar; s_lw.shown = -1;
+    tmst_log("tekken2: remake extras: lightning's %u lit cells out of the VRAM, %u levels", n, nlev);
 }
 
 /* The objects' sections, checked as the old fork's pack_load (at most 6
@@ -434,6 +471,7 @@ void tmst_tekken2_extras_load(const uint8_t *b, long size) {
     }
     objects_load(b, size);
     storm_load(b, size);
+    lit_windows_load(b, size);
     glass_load(b, size);
     own_tiles_load(b, size);
     s_pack.loaded = s_pack.flit_on || s_pack.dust_on || s_pack.feather_on || s_pack.ffly_on || s_pack.rain_on || s_pack.diya[0] > 0 ||
@@ -3022,6 +3060,7 @@ static void bolt_sky(const Screen *s, uint32_t ot, int yaw, int pitch) {
  * rank 1023 (the far background's), before rank 1022. */
 static void lightning(const CPUState *cpu) {
     lightning_tick();
+    if (s_lw.n) return;                 /* T2LW: the lit cells are in the VRAM's own places (lit_windows_tick()) */
     if (!s_bolt_on || s_bolt < 0 || s_bolt >= s_storm.nbolt) return;
     Screen s;
     s.ofx = (int)cpu->gte_ctrl[24] >> 16; s.ofy = (int)cpu->gte_ctrl[25] >> 16; s.h = (int)(cpu->gte_ctrl[26] & 0xFFFF);
@@ -3135,10 +3174,28 @@ void tmst_tekken2_extras_tick(void) {
             s_pack.flit_was = lit;
         }
     }
+    lit_windows_tick();
     int over = round_over();
     if (s_was_over && !over) round_start();      /* the next round starts */
     s_was_over = over;
     objects_step();
+}
+
+/* T2LW's frame: the flash's level up (its pictures once, its palettes every
+ * frame: the palette animations of the rain on the glass and the candles,
+ * uploaded before this, would put theirs back), or the own back. */
+static void lit_windows_tick(void) {
+    if (!s_lw.n) return;
+    int want = s_bolt_on && s_bolt >= 0 && (unsigned)s_bolt < s_lw.nvar ? s_lw.lev[s_bolt] : -1;
+    if (want >= (int)s_lw.nlev) want = -1;
+    if (want < 0 && s_lw.shown < 0) return;
+    int pictures = want != s_lw.shown;
+    for (unsigned k = 0; k < s_lw.n; k++) {
+        const uint16_t *blk = s_lw.data + (size_t)LW_BLOCK * ((want < 0 ? 0 : (1u + (unsigned)want) * s_lw.n) + k);
+        if (pictures) (void)psx_mod_gpu_high_vram_upload(s_lw.at[k][0], s_lw.at[k][1], 16, 64, blk);
+        (void)psx_mod_gpu_high_vram_upload(s_lw.at[k][2], s_lw.at[k][3], 16, 1, blk + 16 * 64);
+    }
+    s_lw.shown = want;
 }
 
 /* Once the engine has drawn the stage (0x8006D014 returns): the particles. */
