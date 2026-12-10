@@ -1,5 +1,5 @@
 {
- "about": "Tekken 2 Content's Stages, Remake: the backgrounds (tools/t2_remake_patch.py), each a patch tools/data/t2-remake-patches/<name>.t2p that only the Tekken 2 disc opens. The user's own pictures (2026-12, generated from text prompts alone: docs PROVENANCE in t2-remake-patches/), 180 degrees, as the game uses them: 1536 texels wide (24 cells, twice round) and 64 x rows high, the source's two ends cross-faded over fade pixels first (LANCZOS). A crop: a piece of a picture's full-size source (its texel box times scale) that the stage's animation reads at full size.",
+ "about": "Tekken 2 Content's Stages, Remake: the backgrounds (tools/t2_remake_patch.py), each a patch tools/data/t2-remake-patches/<name>.t2p that only the Tekken 2 disc opens. The user's own pictures (2026-12, generated from text prompts alone), 180 degrees, as the game uses them: 1536 texels wide (24 cells, twice round) and 64 x rows high, the source's two ends cross-faded over fade pixels first (LANCZOS). A crop: a piece of a picture's full-size source (its texel box times scale) that the stage's animation reads at full size.",
  "pictures": {
   "grand-canyon.png":       {"stage": 0,  "rows": 8},
   "grand-canyon-pines.png": {"stage": 0,  "crop": [1290, 1426, 305, 470], "scale": [4, 2]},

@@ -49,7 +49,7 @@ Free camera view during any paused match, as well as the ability to take your ow
 - **Panel (START):** ZOOM, FOCUS and BLUR (depth of field: the fighters sharp, or a sharp band), FILTER (14: black &
   white, sepia, noir, vintage, high contrast, cold, warm, teal & orange, duotone, poster, night vision, scanlines,
   negative), FRAME (8: letterbox, polaroid, film strip, vignette, T3E Red, T3E Black, CRT TV, comic; the T3E frames
-  carry the T3E logo and Tekken 3's own letters), RESET.
+  carry the Expanded logo and Tekken 3's own letters), RESET.
 - ✕ take a photo · △ hide the HUD · ○ back to the pause menu, the fight exactly as it was.
 - Photos are saved as PNG at the renderer's resolution (16:9 with its sides) in `addons\tmst\screenshots\`
   (`photo_YYYYMMDD_HHMMSS.png`).
