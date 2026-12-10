@@ -21,6 +21,19 @@ numpyx==1.0 \\
 
 
 class SetupTest(unittest.TestCase):
+    def test_stage_workers(self):
+        GB = 2**30
+        w = tmst_setup.stage_workers
+        self.assertEqual(w(16, 16 * GB), 6)          # this machine's kind: the processors' 6
+        self.assertEqual(w(16, 8 * GB), 2)           # a laptop of 8 GB: its memory's 2
+        self.assertEqual(w(12, 12 * GB), 5)
+        self.assertEqual(w(4, 32 * GB), 2)           # half the processors
+        self.assertEqual(w(2, 4 * GB), 1)            # never none
+        self.assertEqual(w(16, None), 6)             # memory unknown: the processors'
+        total = tmst_setup.platform.memory_total()
+        self.assertTrue(total is None or total > GB)
+        self.assertGreaterEqual(w(), 1)
+
     def test_pinned_takes_every_version_with_its_hashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'requirements-import.txt'

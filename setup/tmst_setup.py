@@ -499,10 +499,23 @@ def tekken2_remake_pictures() -> None:
     save_stamp('tekken2-remake-pictures', {'stamp': want, 'files': names})
 
 
-def stage_workers() -> int:
-    """How many Remake stages are built at once: each its own process, up to
-    ~1.5 GB of memory at the biggest; half the processors, at most 6."""
-    return max(1, min(6, (os.cpu_count() or 2) // 2))
+STAGE_MEMORY = 1.5 * 2**30       # a Remake stage's process at most (Morning Fields: 1.43 GB, 2026-12-09)
+MEMORY_KEPT = 4 * 2**30          # left to the system and the player's programs
+
+
+def stage_workers(cpus: int | None = None, memory: int | None = None) -> int:
+    """How many Remake stages are built at once, each its own process: half
+    the processors (one a core where each runs two threads), at most 6, and
+    no more than the computer's memory holds beside MEMORY_KEPT (8 GB: 2,
+    16 GB: 6); at least 1. The total, not what is free now: free memory
+    comes and goes (the system lets go of its caches), and a stage short of
+    it is built again alone (t2_remake_stages.convert())."""
+    cpus = cpus if cpus is not None else os.cpu_count() or 2
+    memory = memory if memory is not None else platform.memory_total()
+    n = min(6, cpus // 2)
+    if memory:
+        n = min(n, int((memory - MEMORY_KEPT) // STAGE_MEMORY))
+    return max(1, n)
 
 
 def tekken2_remake_stages() -> None:

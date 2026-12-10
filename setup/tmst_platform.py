@@ -59,6 +59,28 @@ def open_file(path: Path) -> None:
         subprocess.Popen(['open' if MAC else 'xdg-open', str(path)])
 
 
+def memory_total() -> int | None:
+    """The computer's memory (RAM) in bytes, None when it cannot be read.
+    Windows: GlobalMemoryStatusEx; macOS, Linux: the physical pages."""
+    try:
+        if WINDOWS:
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [('length', ctypes.c_ulong), ('load', ctypes.c_ulong), ('total', ctypes.c_ulonglong),
+                            ('available', ctypes.c_ulonglong), ('page_total', ctypes.c_ulonglong),
+                            ('page_available', ctypes.c_ulonglong), ('virtual_total', ctypes.c_ulonglong),
+                            ('virtual_available', ctypes.c_ulonglong), ('extended', ctypes.c_ulonglong)]
+            status = Status()
+            status.length = ctypes.sizeof(Status)
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return None
+            return int(status.total)
+        return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
 def popen_options() -> dict:
     """A step's process: without a console window on Windows; elsewhere in a
     session of its own, so that stop() reaches the compilers it starts."""

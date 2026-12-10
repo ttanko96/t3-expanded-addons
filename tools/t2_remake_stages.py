@@ -397,20 +397,47 @@ def wolf_name(name: str) -> str:
     return name[:-4] + 'w' + name[-4:]
 
 
-def run_background(stage: int, out: Path, disc: Path, tekken3: Path, like: Path | None) -> tuple[dict | None, str]:
+def low_priority() -> tuple[list[str], dict]:
+    """(a command's prefix, subprocess options) for a stage's process at a
+    lower priority than the player's programs: the setup keeps the computer
+    usable, and takes the same time when nothing else wants the processors.
+    Windows: below normal; macOS, Linux: nice 5 (nothing where there is no
+    nice)."""
+    if os.name == 'nt':
+        return [], {'creationflags': subprocess.BELOW_NORMAL_PRIORITY_CLASS}
+    nice = shutil.which('nice')
+    return ([nice, '-n', '5'] if nice else []), {}
+
+
+# What a process short of memory leaves: Python's MemoryError (numpy's
+# "_ArrayMemoryError: Unable to allocate"), Linux's OOM killer (SIGKILL),
+# Windows' STATUS_NO_MEMORY.
+MEMORY_WORDS = ('MemoryError', 'Unable to allocate', 'Cannot allocate memory')
+NO_MEMORY_CODES = (-9, 0xC0000017)
+
+
+def short_of_memory(code: int, text: str) -> bool:
+    """A stage's process failed for want of memory (run_background()'s code
+    and text): worth building again alone."""
+    return code != 0 and (code in NO_MEMORY_CODES or any(w in text for w in MEMORY_WORDS))
+
+
+def run_background(stage: int, out: Path, disc: Path, tekken3: Path, like: Path | None) -> tuple[dict | None, str, int]:
     """One stage of tools/data/t2_remake_backgrounds.json built by
     tools/t2_remake_background.py in a process of its own (the generator's
-    settings and hooks are its module's): (its report, None on a failure;
-    what it printed)."""
-    cmd = [sys.executable, str(ADDON / 'tools/t2_remake_background.py'), '--stage', str(stage), '--out', str(out),
-           '--disc', str(disc), '--tekken3', str(tekken3)]
+    settings and hooks are its module's), at a low priority (low_priority()):
+    (its report, None on a failure; what it printed; its exit code)."""
+    prefix, options = low_priority()
+    cmd = prefix + [sys.executable, str(ADDON / 'tools/t2_remake_background.py'), '--stage', str(stage),
+                    '--out', str(out), '--disc', str(disc), '--tekken3', str(tekken3)]
     if like:
         cmd += ['--like', str(like)]
     env = dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUTF8='1')
-    p = subprocess.run(cmd, cwd=ADDON, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env)
+    p = subprocess.run(cmd, cwd=ADDON, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env,
+                       **options)
     text = p.stdout + p.stderr
     result = next((json.loads(line[7:]) for line in reversed(p.stdout.splitlines()) if line.startswith('RESULT ')), None)
-    return (result if p.returncode == 0 else None), text
+    return (result if p.returncode == 0 else None), text, p.returncode
 
 
 def last_line(text: str) -> str:
@@ -426,9 +453,10 @@ def convert(disc: Path, out: Path, tekken3: Path | None, say=print, only=None, s
     where tools/t2_remake_patch.py puts them; run_background(), workers at a
     time), Mirror Darkness from its recipe (no background); the lightning's
     flashes and thunder from storm, TTT's stage 4 pack, when given. Without
-    tekken3.zip every stage is the Classic's pack. A stage that fails is
-    said ("FAILED: ..."), what it printed too, and has no pack. Returns the
-    packs' names relative to out."""
+    tekken3.zip every stage is the Classic's pack. A stage whose process ran
+    short of memory (short_of_memory()) is built again alone once the others
+    are done; a stage that fails is said ("FAILED: ..."), what it printed
+    too, and has no pack. Returns the packs' names relative to out."""
     import concurrent.futures
     import t2_remake_background as background
     folder = out / REMAKE
@@ -467,6 +495,7 @@ def convert(disc: Path, out: Path, tekken3: Path | None, say=print, only=None, s
 
     # the slowest first (the most rows of animation), so that the last to finish are short ones
     queue = sorted((s for s in stages if s in built), key=lambda s: -len(json.dumps(built[s])))
+    again = []                                  # short of memory beside the others: alone at the end
     with concurrent.futures.ThreadPoolExecutor(max(1, workers)) as pool:
         jobs = {pool.submit(run_background, s, out, disc, tekken3, like): s for s in queue}
         for stage in [s for s in stages if s not in built]:
@@ -478,7 +507,16 @@ def convert(disc: Path, out: Path, tekken3: Path | None, say=print, only=None, s
             except (SystemExit, ValueError, OSError, KeyError) as error:
                 done(stage, None, f'{text}\n{type(error).__name__}: {error}')
         for job in concurrent.futures.as_completed(jobs):
-            done(jobs[job], *job.result())
+            result, text, code = job.result()
+            if result is None and workers > 1 and short_of_memory(code, text):
+                print(text.rstrip(), flush=True)
+                again.append(jobs[job])
+                continue
+            done(jobs[job], result, text)
+    for stage in again:
+        print(f'Tekken 2 stage {stage:2} {classic.NAMES[stage]}: short of memory beside the others, again alone',
+              flush=True)
+        done(stage, *run_background(stage, out, disc, tekken3, like)[:2])
     order = {f'{REMAKE}/{classic.pack_name(s)}': s for s in stages}
     return sorted(names, key=lambda n: order.get(n, 99))
 

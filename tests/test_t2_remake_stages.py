@@ -555,6 +555,59 @@ class Bugfix(unittest.TestCase):
             self.assertIn(key, src)
 
 
+class Workers(unittest.TestCase):
+    """convert()'s stages in processes of their own: a low priority, and one
+    short of memory beside the others built again alone at the end."""
+
+    def test_short_of_memory(self):
+        self.assertTrue(rs.short_of_memory(1, 'numpy._core._exceptions._ArrayMemoryError: Unable to allocate 1.2 GiB'))
+        self.assertTrue(rs.short_of_memory(1, 'Traceback ...\nMemoryError'))
+        self.assertTrue(rs.short_of_memory(-9, ''))                     # Linux's OOM killer
+        self.assertTrue(rs.short_of_memory(0xC0000017, ''))             # Windows' STATUS_NO_MEMORY
+        self.assertFalse(rs.short_of_memory(1, "ValueError: no room for the palettes"))
+        self.assertFalse(rs.short_of_memory(0, 'MemoryError in a line it printed'))
+
+    def test_low_priority(self):
+        import os, subprocess
+        prefix, options = rs.low_priority()
+        if os.name == 'nt':
+            self.assertEqual((prefix, options), ([], {'creationflags': subprocess.BELOW_NORMAL_PRIORITY_CLASS}))
+        else:
+            self.assertIn(prefix[1:], ([], ['-n', '5']))
+            self.assertEqual(options, {})
+
+    def test_again_alone(self):
+        import tempfile
+        from unittest import mock
+        calls = []
+
+        def run(stage, out, disc, tekken3, like):
+            calls.append(stage)
+            name = f'{rs.REMAKE}/{classic.pack_name(stage)}'
+            if stage == 1 and calls.count(1) == 1:
+                return None, 'numpy._core._exceptions._ArrayMemoryError: Unable to allocate', 1
+            if stage == 2:
+                return None, 'ValueError: no room for the palettes', 1
+            return {'name': name, 'bytes': 100, 'far': '24 x 8'}, '', 0
+
+        said = []
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(rs, 'run_background', run):
+            names = rs.convert(Path('disc.chd'), Path(tmp), Path('tekken3.zip'), say=said.append, only=[0, 1, 2],
+                               workers=3)
+        self.assertEqual(names, [f'{rs.REMAKE}/{classic.pack_name(n)}' for n in (0, 1)])
+        self.assertEqual(sorted(calls), [0, 1, 1, 2])
+        self.assertEqual(calls[-1], 1)                                  # again, after the others
+        self.assertEqual(sum('FAILED' in s for s in said), 1)           # the palettes' failure only
+        self.assertIn('no room for the palettes', next(s for s in said if 'FAILED' in s))
+        # one at a time: never again (its failure is its own)
+        calls.clear()
+        said.clear()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(rs, 'run_background', run):
+            rs.convert(Path('disc.chd'), Path(tmp), Path('tekken3.zip'), say=said.append, only=[1], workers=1)
+        self.assertEqual(calls, [1])
+        self.assertTrue(any('FAILED' in s for s in said))
+
+
 if __name__ == '__main__':
     unittest.main()
 
