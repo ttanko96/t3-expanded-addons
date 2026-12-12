@@ -8,7 +8,8 @@ Steps: the Python modules the tools need (numpy, Pillow), the Tekken 2 disc
 (checked and remembered), the Jukebox's Tekken 2 (and Tekken 1) music from it,
 the Tekken 2 stages from it (the Classic's packs, the Remake's pictures and packs), the
 Tekken 1 disc and the Tekken 1 stages from it, the Jukebox's TTT console and arcade music, then its title lists, then Tournament
-Mode's portraits of the stock fighters from the Tekken 3 disc. Then the game is
+Mode's portraits of the stock fighters from the Tekken 3 disc, the Skin Selector's Tekken 3
+models, the Legacy Costume Pack's costumes from the TTT1 import. Then the game is
 built again with the add-on (dev/build.py).
 
 It always runs with the Expanded's own Python (.setup/venv, which its setup
@@ -720,6 +721,44 @@ def tekken3_models() -> None:
     save_stamp('tekken3-models', {'stamp': want, 'files': names})
 
 
+def legacy_costumes() -> None:
+    """The Legacy Costume Pack's costumes (tools/legacy_costumes.py: the sample's skins made
+    again on the natives' TTT1 models), from the Expanded's TTT1 import, the user's paint (the
+    paint pack, tools/data/legacy-paint.t2l) and the Tekken 2 disc the steps before kept (its key
+    opens the pack; some costumes take from it): again when those or the tool's VERSION changed
+    or a file is gone. The folder is the step's: what a run did not make goes. Without the import
+    none (the pack shows no rows)."""
+    sys.path.insert(0, str(ADDON / 'tools'))
+    try:
+        import legacy_costumes as legacy
+        import tekken2_music
+    except ImportError as error:                    # numpy, Pillow: python_packages
+        log(f'Legacy costumes: {error}, skipped')
+        return
+    ttt1 = legacy.find_ttt1(ROOT)
+    if not ttt1:
+        log("Legacy costumes: no TTT1 import (the natives' TTT1 models), skipped")
+        return
+    disc = tekken2_music.find_disc(STATE)
+    want = {'version': legacy.VERSION, 'ttt1': {p.name: file_stamp(p) for p in legacy.inputs(ttt1)},
+            'paint': legacy.paint_stamp(),
+            'disc': {'path': str(disc), **file_stamp(disc)} if disc else None}
+    have = stamp('legacy-costumes')
+    out = ROOT / legacy.OUT
+    if have.get('stamp') == want and all((out / n).is_file() for n in have.get('files', [])):
+        return
+    log('Legacy costumes: making them from the TTT1 import')
+    try:
+        names = legacy.convert(ROOT, out, disc, ttt1, say=log)
+    except (OSError, ValueError) as error:
+        log(f'Legacy costumes: {error}; left out')
+        return
+    gone = legacy.tidy(out, names)
+    if gone:
+        log(f'Legacy costumes: {len(gone)} other files removed from {legacy.OUT}')
+    save_stamp('legacy-costumes', {'stamp': want, 'files': names})
+
+
 def jukebox_titles() -> None:
     """The Jukebox's title lists (tools/jukebox_titles.py): every run, since
     it adds lines for music that came since, and makes a list it wrote and
@@ -732,7 +771,7 @@ def jukebox_titles() -> None:
 STEPS: list = [python_packages, tekken2_disc, tekken1_disc, tekken2_music, tekken1_music, tekken2_stages,
                tekken2_remake_pictures, tekken2_remake_stages, tekken2_performance_stages, tekken1_stages, ttt_ps2_music, ttt_arcade_music, tekken5dr_music,
                jukebox_titles,   # the music first: the titles list it
-               tekken3_portraits, tekken3_models]
+               tekken3_portraits, tekken3_models, legacy_costumes]
 
 
 def main() -> int:

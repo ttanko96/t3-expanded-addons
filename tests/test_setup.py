@@ -61,6 +61,7 @@ class SetupTest(unittest.TestCase):
         self.assertIn('tekken2_stages', names)
         self.assertLess(names.index('tekken2_stages'), names.index('tekken2_remake_pictures'))
         self.assertLess(names.index('tekken2_remake_pictures'), names.index('tekken2_remake_stages'))
+        self.assertLess(names.index('tekken2_disc'), names.index('legacy_costumes'))   # its tiger
 
 
 if __name__ == '__main__':

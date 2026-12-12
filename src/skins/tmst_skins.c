@@ -33,6 +33,7 @@
 #include "tekken3_outfits.h"
 #include "tmst_skins_rows.h"
 #include "tmst_skins_preview.h"
+#include "tmst_legacy.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -126,7 +127,7 @@ static uint16_t previous[2] = {B_ALL, B_ALL}, hold[2];
 /* The row each slot took for each fighter (kind + 1, 0 none), kept from the
  * pick to the fights, until the modes menu: a Team Battle's members, the
  * tournament's picks before each match. */
-static struct { unsigned char kind, number, index; signed char skin; } chosen[2][IDS];
+static struct { unsigned char kind, number, index, costume; signed char skin, variant; } chosen[2][IDS];
 static unsigned frame;
 
 static int same_files(unsigned id, int a, int b);
@@ -159,6 +160,8 @@ static void facts(unsigned id, TmstSkinFacts *f) {
     f->start_busy = start_busy();
     if (f->guest) {
         f->guest_files = tekken3_guest_costume_files ? tekken3_guest_costume_files(id) : 1u;
+        f->legacies = tmst_legacy_count(id);
+        for (int k = 0; k < f->legacies && k < TMST_SKIN_LEGACY_MAX; k++) f->legacy_variant[k] = tmst_legacy_variant(id, k + 1);
         return;
     }
     f->third_unlocked = id < 32 && (psx_mod_read_word(THIRD_COSTUMES) >> id & 1);
@@ -166,6 +169,8 @@ static void facts(unsigned id, TmstSkinFacts *f) {
     for (unsigned v = 0; v < 5 && tekken3_ttt1_native_variant_file; v++)
         if (tekken3_ttt1_native_variant_file(id, v)) f->variants |= 1u << v;
     f->extras = extras_of(id, f->extra_skin, f->extra_button, TMST_SKIN_EXTRAS_MAX);
+    f->legacies = tmst_legacy_count(id);          /* the Legacy Costume Pack's (0 without it) */
+    for (int k = 0; k < f->legacies && k < TMST_SKIN_LEGACY_MAX; k++) f->legacy_variant[k] = tmst_legacy_variant(id, k + 1);
     for (int v = 1; v < 5; v++)
         for (int u = 0; u < v && !f->same[v]; u++)
             if ((f->variants >> v & 1) && (f->variants >> u & 1) && same_files(id, u, v)) f->same[v] = (unsigned char)(u + 1);
@@ -196,6 +201,8 @@ static void take(unsigned slot, unsigned pad) {
     chosen[slot][q->id].number = (unsigned char)r->number;
     chosen[slot][q->id].index = (unsigned char)q->index;
     chosen[slot][q->id].skin = (signed char)(r->kind == TMST_ROW_EXTRA ? r->skin : -1);
+    chosen[slot][q->id].variant = (signed char)r->variant;
+    chosen[slot][q->id].costume = (unsigned char)r->costume;
     q->open = 0;
     q->press = r->button; q->inject = INJECT_POLLS; q->pad = (int)pad; q->progress = progress(slot);
     /* The Expanded's MOVESET card opens on the press (a native with other moves). */
@@ -280,7 +287,11 @@ int tmst_skins_choice(unsigned slot, unsigned id, int *cat, int *number) {
 
 /* The core's model hook: a T3 row keeps the PS1 model (a TTT1 variant -1)
  * for the human slot that took it, whatever key picked it. */
-static int human(unsigned slot) { return psx_mod_read_half(HUMANS + slot * 2) != 0 || mode() == PRACTICE; }
+/* VS too: a player picks both sides there (a second player, or VS Mode+'s player 1 for the
+ * CPU, whose human flag VS Mode+ zeroes in the fight; the user's report, 2026-12-01). */
+static int human(unsigned slot) {
+    return psx_mod_read_half(HUMANS + slot * 2) != 0 || mode() == PRACTICE || mode() == 1;
+}
 /* ---- the CPU's outfit outside Tournament Mode (the user's request,
  * 2026-11-29): in Arcade, Time Attack, Survival, Team Battle and Tekken
  * Ball, against one human, the CPU wears the human's number: P1 for a P1
@@ -339,7 +350,19 @@ static void cpu_apply(void) {
         unsigned pick = fight_draw % (unsigned)(n + 1);       /* 0: P1 */
         if (pick) { skin = skins[pick - 1]; costume = button_costume(buttons[pick - 1]); }
     }
-    if (skin >= 0) {
+    if (cat == TMST_ROW_LEGACY && (cid < TMST_NATIVES || is_guest(cid))) {
+        /* One of the CPU's own (a fight's draw), none: its T3 P1 (its TTT1 model of
+         * Tekken 3's punch costume, RP; Anna's and Mokujin's LP) under CPU COSTUME
+         * TTT, the Expanded's under TEKKEN 3 (the user's decision, 2026-11-30); a
+         * guest's P1. */
+        int n = tmst_legacy_count(cid);
+        costume = 0;
+        if (n > 0) variant = tmst_legacy_variant(cid, (int)(fight_draw % (unsigned)n) + 1);
+        else if (cid < TMST_NATIVES) {
+            unsigned v = cid == TMST_ANNA || cid == TMST_MOKUJIN ? 0u : 2u;
+            if (cpu_costume_ttt() && tekken3_ttt1_native_variant_file && tekken3_ttt1_native_variant_file(cid, v)) variant = (int)v;
+        }
+    } else if (skin >= 0) {
     } else if (is_guest(cid)) {
         unsigned files = tekken3_guest_costume_files ? tekken3_guest_costume_files(cid) : 1u;
         if (costume && !(files >> costume & 1)) costume = 0;
@@ -356,6 +379,9 @@ static void cpu_apply(void) {
         told = now;
         if (skin >= 0)
             tmst_log("skins: the CPU (fighter %u) wears skin %d over costume %u (the player's EXTRA), the PS1 model", cid, skin, costume);
+        else if (cat == TMST_ROW_LEGACY)
+            tmst_log("skins: the CPU (fighter %u) wears %s (the player's LEGACY), model %d", cid,
+                     tmst_legacy_of_variant(cid, (unsigned)(variant < 0 ? 0 : variant)) ? "one of its LEGACY costumes" : "T3 P1", variant);
         else
             tmst_log("skins: the CPU (fighter %u) wears P%u like the player (game's costume was %u), model %d (CPU COSTUME %s)",
                      cid, costume + 1, psx_mod_read_half(COSTUMES + cpu * 2), variant, cpu_costume_ttt() ? "TTT" : "TEKKEN 3");
@@ -363,16 +389,48 @@ static void cpu_apply(void) {
     if (psx_mod_read_half(COSTUMES + cpu * 2) != costume) psx_mod_write_half(COSTUMES + cpu * 2, (uint16_t)costume);
 }
 
+/* A mirror match (the same fighter in the same costume on both sides): the game moves player
+ * 2 to the other costume (sel_costume_clash_fix), which drew the costume's P2 instead of the
+ * row taken (the user's report, 2026-12-01: Practice, VS Mode+). Each human slot's row keeps
+ * its own costume, written back where cpu_apply writes the CPU's; both sides alike draw well,
+ * their palettes on their own CLUT rows. A LEGACY keeps its model whatever the costume
+ * (model_hook); the tournament dresses its opponent. */
+static void keep_costumes(void) {
+    for (unsigned s = 0; s < 2; s++) {
+        if (cpu_dress.valid && s == cpu_dress.slot) continue;
+        if (s == 1 && tmst_tournament_grid_state() != -1) continue;
+        unsigned id = psx_mod_read_half(FIGHTERS + s * 2), costume = psx_mod_read_half(COSTUMES + s * 2);
+        if (id >= IDS || !human(s) || !chosen[s][id].kind || chosen[s][id].kind == TMST_ROW_LEGACY + 1) continue;
+        if (costume == chosen[s][id].costume) continue;
+        tmst_log("skins: P%u (fighter %u) keeps its costume %u (the game gave %u: a mirror match)", s + 1, id,
+                 chosen[s][id].costume, costume);
+        psx_mod_write_half(COSTUMES + s * 2, chosen[s][id].costume);
+    }
+}
+
 static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
     if (!on || slot > 1) return TMST_MODEL_PASS;
     if (cpu_dress.valid && slot == cpu_dress.slot && id == cpu_dress.id) {
-        if (kind == TMST_MODEL_CPU_GUEST) return (int)cpu_dress.costume;
+        if (kind == TMST_MODEL_CPU_GUEST)               /* a LEGACY: its own costume's files (5..7) */
+            return cpu_dress.variant >= 5 ? cpu_dress.variant : (int)cpu_dress.costume;
         if ((value & 3) == cpu_dress.costume && cpu_dress.skin >= 0) return -1;        /* a skin: the PS1 model */
         if ((value & 3) == cpu_dress.costume && cpu_dress.variant >= 0) return cpu_dress.variant;
         return TMST_MODEL_PASS;
     }
+    /* A guest's LEGACY (P.Jack's): the Expanded asks the costume of either side's guest
+     * through the CPU's draw (src/tekken3_ttt1_mod.c guest_costume); its own files,
+     * <Name>-TTT1-arcade-P<costume + 1>, whatever the game's costume. */
+    if (kind == TMST_MODEL_CPU_GUEST && id < IDS && human(slot) && chosen[slot][id].kind == TMST_ROW_LEGACY + 1 &&
+        tmst_legacy_of_variant(id, (unsigned)chosen[slot][id].variant))
+        return chosen[slot][id].variant;
     if (kind == TMST_MODEL_CPU_GUEST || id >= TMST_NATIVES || !human(slot)) return TMST_MODEL_PASS;
     unsigned k = chosen[slot][id].kind;
+    /* A LEGACY: its own TTT1 variant (the Legacy Costume Pack's files), whatever the costume:
+     * picked on the punch costume, but a mirror match moves player 2 to the other one (the
+     * game's rule: no two fighters alike), which drew TTT P2 (the user's report, 2026-12-01). */
+    if (k == TMST_ROW_LEGACY + 1)
+        return kind == TMST_MODEL_NATIVE && tmst_legacy_of_variant(id, (unsigned)chosen[slot][id].variant)
+               ? chosen[slot][id].variant : TMST_MODEL_PASS;
     return k == TMST_ROW_T3 + 1 || k == TMST_ROW_EXTRA + 1 ? -1 : TMST_MODEL_PASS;   /* an EXTRA: the PS1 costume its skin is drawn over */
 }
 
@@ -649,8 +707,9 @@ static int row_files(const Panel *q, char *model, char *tim, char *idle, size_t 
         if (!key || !key[0]) return 0;
         snprintf(name, sizeof name, "%s", key);
         if (name[0] >= 'a' && name[0] <= 'z') name[0] = (char)(name[0] - 'a' + 'A');
-        snprintf(model, size, "%s/%s-TTT1-arcade-P%d.3dm", root, name, r->number);
-        snprintf(tim, size, "%s/%s-TTT1-arcade-P%d.tim", root, name, r->number);
+        int n = r->kind == TMST_ROW_LEGACY ? r->variant + 1 : r->number;   /* a LEGACY: its costume's (P6..) */
+        snprintf(model, size, "%s/%s-TTT1-arcade-P%d.3dm", root, name, n);
+        snprintf(tim, size, "%s/%s-TTT1-arcade-P%d.tim", root, name, n);
         snprintf(idle, size, "%s/%s-TTT1-idle.poses", root, name);
         return 1;
     }
@@ -876,7 +935,7 @@ static void tick(void) {
     static unsigned last_screen;
     if (screen == LOADING && last_screen != LOADING) fight_draw = (unsigned)rand() ^ frame * 2654435761u;
     last_screen = screen;
-    if (screen == LOADING) cpu_apply();
+    if (screen == LOADING) { cpu_apply(); keep_costumes(); }
     wear_tick();
     preview_tick();
     int open = panel[0].open || panel[1].open;

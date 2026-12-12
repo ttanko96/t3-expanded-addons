@@ -63,7 +63,7 @@ static TmstCostume t3(int number, const char *who, int third_unlocked) {
 TmstCostume tmst_costume_native_cat(int cat, int number, const char *who, TmstHasVariant has, void *ctx,
                                     int third_unlocked, int extras, unsigned draw) {
     if (!who) who = "";
-    if (cat == TMST_CAT_EXTRA) {
+    if (cat == TMST_CAT_EXTRA || cat == TMST_CAT_LEGACY) {
         if (extras > 0) { TmstCostume c = {-1, 0, 0, (int)(draw % (unsigned)extras)}; return c; }
         return t3(1, who, third_unlocked);
     }
@@ -84,7 +84,7 @@ TmstCostume tmst_costume_native_cat(int cat, int number, const char *who, TmstHa
 
 TmstCostume tmst_costume_guest_cat(int cat, int number, unsigned have, int extras, unsigned draw) {
     TmstCostume c = {-1, 0, 0, -1};
-    if (cat == TMST_CAT_EXTRA) {
+    if (cat == TMST_CAT_EXTRA || cat == TMST_CAT_LEGACY) {
         if (extras > 0) c.extra = (int)(draw % (unsigned)extras);
         return c;
     }

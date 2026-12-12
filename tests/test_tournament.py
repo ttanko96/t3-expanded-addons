@@ -589,7 +589,7 @@ class TournamentTest(unittest.TestCase):
         self.assertEqual(self.costume('guest', 3, 7), (-1, 1))
 
     # ---- with the Skin Selector: the player's category (tmst_costume_*_cat) ----
-    CAT_T3, CAT_TTT, CAT_EXTRA = 0, 1, 2   # tmst_tournament_costume.h TMST_CAT_*
+    CAT_T3, CAT_TTT, CAT_EXTRA, CAT_LEGACY = 0, 1, 2, 3   # tmst_tournament_costume.h TMST_CAT_*
 
     def cat(self, *args):
         r = subprocess.run([str(self.exe), 'catcostume', *map(str, args)], capture_output=True, text=True)
@@ -626,6 +626,14 @@ class TournamentTest(unittest.TestCase):
         self.assertEqual(self.cat('native', self.CAT_EXTRA, 1, 'nina', 0x1f, 0, 3, 7), (-1, 0, 0, 1))
         self.assertEqual(self.cat('native', self.CAT_EXTRA, 1, 'law', 0x1f, 0, 0, 7), (-1, 0, 1, -1))
         self.assertEqual(self.cat('guest', self.CAT_EXTRA, 1, 3, 0, 5), (-1, 0, 0, -1))
+
+    def test_category_legacy(self):
+        # one of the opponent's Legacy costumes (its index; 3 of them, draw 7: the second), none: T3 P1
+        self.assertEqual(self.cat('native', self.CAT_LEGACY, 1, 'heihachi', 0x0f, 0, 3, 7), (-1, 0, 0, 1))
+        self.assertEqual(self.cat('native', self.CAT_LEGACY, 2, 'law', 0x1f, 0, 0, 7), (-1, 0, 1, -1))
+        # a guest without any: its first costume; with two (draw 5: the second), that one's index
+        self.assertEqual(self.cat('guest', self.CAT_LEGACY, 1, 3, 0, 5), (-1, 0, 0, -1))
+        self.assertEqual(self.cat('guest', self.CAT_LEGACY, 1, 3, 2, 5), (-1, 0, 0, 1))
 
     def test_category_guest(self):
         self.assertEqual([self.cat('guest', self.CAT_T3, k, 7, 0, 0)[1] for k in (1, 2, 3)], [0, 1, 2])

@@ -62,11 +62,13 @@ set(TMST_SOURCES
     src/skins/tmst_skins_preview.c
     src/skins/tmst_mips.c
     src/skins/tmst_skins.c
+    src/legacy/tmst_legacy.c
 )
 set(TMST_INCLUDE_DIRS
     src/core
     src/compat
     src/tournament
+    src/legacy
 )
 
 # Symbols wrapped with -Wl,--wrap, each "symbol|file defining __wrap_symbol",
@@ -86,6 +88,7 @@ set(TMST_WRAPS
     "tekken3_outfits_open|src/skins/tmst_skins.c"
     "tekken3_outfits_skin_enabled|src/skins/tmst_skins.c"
     "tekken3_outfits_view|src/skins/tmst_skins.c"
+    "tekken3_ttt1_native_variant_file|src/legacy/tmst_legacy.c|LEGACY_MODELS"
     "tekken3_native_model_variant|src/core/tmst_costume.c|CPU_COSTUME"
     "tekken3_cpu_native_variant|src/core/tmst_costume.c|CPU_COSTUME"
     "tekken3_cpu_guest_costume|src/core/tmst_costume.c|CPU_COSTUME"
@@ -116,6 +119,7 @@ set(TMST_WRAPS
 set(TMST_APPLE_CALLERS
     "fopen|src/tekken3_arcade_stages.c|src/compat/tmst_redirect_fopen.h"
     "fopen|src/tekken3_ttt1_voices.c|src/compat/tmst_redirect_fopen.h"
+    "fopen|src/tekken3_ttt1_mod.c|src/compat/tmst_redirect_fopen.h"
 )
 
 # Symbols the Expanded may wrap itself (guest routines and runtime
@@ -177,6 +181,7 @@ set(TMST_STAGED
     "data/photo|mods/tmst-data/data/photo"
     "workspace/jukebox|mods/tmst-data/workspace/jukebox"
     "workspace/skins/t3-models|mods/tmst-data/workspace/skins/t3-models"
+    "workspace/legacy|mods/tmst-data/workspace/legacy"
 )
 
 # Python steps run after the Expanded's setup (setup/tmst_setup.py).
