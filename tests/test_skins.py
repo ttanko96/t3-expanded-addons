@@ -28,9 +28,9 @@ class SkinRowsTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def rows(self, id, guest=0, third=0, rp=0, variants=0, files=0, busy=0, same='00000', extras='', skins=False):
+    def rows(self, id, guest=0, third=0, rp=0, variants=0, files=0, busy=0, same='00000', extras='', skins=False, legacy=''):
         out = subprocess.run([str(self.exe), 'rows', *map(str, (id, guest, third, rp, variants, files, busy, same)),
-                              *([extras] if extras else [])],
+                              *([extras] if extras else []), *(['L:' + legacy] if legacy else [])],
                              check=True, capture_output=True, text=True).stdout.splitlines()
         rows = [tuple(line.rsplit(' ', 4)) for line in out]
         return rows if skins else [r[:4] for r in rows]
@@ -73,6 +73,20 @@ class SkinRowsTest(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], ['T3 P1', 'T3 P2', 'TTT P1', 'TTT P2', 'EXTRA 1'])
         # without the import too, numbered from 1
         self.assertEqual([r[0] for r in self.rows(7, extras='1:8000,1:4000')], ['P1', 'P2', 'EXTRA 1', 'EXTRA 2'])
+
+    def test_legacies(self):
+        # the Legacy Costume Pack's after the TTT rows, before the EXTRA ones: square, punch costume, variants 5..7
+        rows = self.rows(13, rp=1, variants=0x0f, extras='6:4000', legacy='567')
+        self.assertEqual([r[0] for r in rows], ['T3 P1', 'T3 P2', 'TTT P1', 'TTT P2', 'LEGACY 1', 'LEGACY 2', 'LEGACY 3',
+                                                'EXTRA 1'])
+        self.assertEqual(rows[4:7], [('LEGACY 1', SQUARE, '0', '5'), ('LEGACY 2', SQUARE, '0', '6'),
+                                     ('LEGACY 3', SQUARE, '0', '7')])
+        # Xiaoyu keeps P8 (her random cell's): two, on 5 and 6
+        self.assertEqual([r[0] for r in self.rows(7, rp=1, variants=0x1f, legacy='56')][-2:], ['LEGACY 1', 'LEGACY 2'])
+        # a guest's after its TTT rows (P.Jack's: P1, P2, then LEGACY 1 on its costume 5's files)
+        self.assertEqual(self.rows(30, guest=1, files=3, legacy='5'), [('TTT P1', SQUARE, '0', '-1'), ('TTT P2', CROSS, '1', '-1'),
+                                                                      ('LEGACY 1', SQUARE, '0', '5')])
+        self.assertEqual([r[0] for r in self.rows(30, guest=1, files=1)], ['TTT P1'])
 
     def test_gon_and_drb(self):
         self.assertEqual([r[0] for r in self.rows(17)], ['T3 P1', 'T3 P2'])

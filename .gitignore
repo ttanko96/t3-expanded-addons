@@ -20,3 +20,6 @@ __pycache__/
 Thumbs.db
 desktop.ini
 .DS_Store
+# the TMST Editor's web painter (tools/texedit) and its tests: the developer's own tool, stays local
+/tools/texedit/
+/tests/test_texedit.py

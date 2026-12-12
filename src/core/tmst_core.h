@@ -76,7 +76,7 @@ int tmst_game_options_value(int row);
  * package's switch, its activation run). */
 int tmst_skins_on(void);
 /* ... and the row slot took for fighter id on its panel: *cat its kind
- * (TMST_CAT_*: 0 T3, 1 TTT, 2 EXTRA), *number its number (P1 = 1); 0 none. */
+ * (TMST_CAT_*: 0 T3, 1 TTT, 2 EXTRA, 3 LEGACY), *number its number (P1 = 1); 0 none. */
 int tmst_skins_choice(unsigned slot, unsigned id, int *cat, int *number);
 /* ... and a fighter's skins (the Expanded's, those its OpenGL renderer loaded:
  * T3_SKIN_*), up to max, with the game costume each is drawn over; 0 off. */

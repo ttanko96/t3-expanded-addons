@@ -3,7 +3,7 @@ id = "tmst.ui.skin-selector"
 version = "1.0.0"
 name = "Skin Selector"
 author = "TMST"
-description = "On the character selects a fighter is picked with cross only: cross opens a COSTUME panel of the fighter's outfits (T3 P1..P3 on the Tekken 3 model, TTT P1..P5 on the Tekken Tag model, a guest's costumes), turned with the d-pad, taken with cross, circle back to the grid. The outfit gallery on L1 does not open. Restart after toggling this package."
+description = "On the character selects a fighter is picked with cross only: cross opens a COSTUME panel of the fighter's outfits (T3 P1..P3 on the Tekken 3 model, TTT P1..P5 on the Tekken Tag model, a guest's costumes), turned with the d-pad, taken with cross, circle back to the grid. The outfit gallery on L1 does not open. Under it, in the TMST / Skin Selector group: the Legacy Costume Pack. Restart after toggling this package."
 license = "PolyForm-Noncommercial-1.0.0"
 resolver = "declarative"
 save_compatibility = "shared"
@@ -22,3 +22,19 @@ default_enabled = false
 [[plugin]]
 feature = "skin-selector"
 id = "tmst.ui.skin-selector"
+
+[[feature]]
+id = "legacy-costumes"
+name = "Legacy Costume Pack"
+description = "Costumes of the older Tekken 3 skins made again on the fighters' Tekken Tag models, by Setup TMST.cmd from your Tekken Tag import (and your Tekken 2 disc, for what it takes from it): LEGACY 1, LEGACY 2 ... rows on the COSTUME panel, before the EXTRA rows, worn on the fighter's Tekken Tag model; the opponents wear one of theirs, or T3 P1. Needs the Skin Selector. Restart after changing."
+group = "TMST / Skin Selector"
+default_enabled = false
+
+[[plugin]]
+feature = "legacy-costumes"
+id = "tmst.costumes.legacy"
+
+[[constraint]]
+feature = "legacy-costumes"
+kind = "requires_feature"
+requires_feature = "skin-selector"

@@ -7,7 +7,10 @@
   file over the size limit, nothing under folders that hold game data;
 - the Remake's picture patches (tools/data/t2-remake-patches/*.t2p, over
   the size limit): only patches there, each mixed with its disc's key
-  (tools/t2_remake_patch.py check), within their own total.
+  (tools/t2_remake_patch.py check), within their own total;
+- tools/data holds only its known kinds (lists, the font, the patches, the
+  Legacy costumes' paint pack): no plain picture there; the paint pack
+  (tools/legacy/pack.py) reads as one, no PNG seen in it.
 
     python tools/check_repo.py
 """
@@ -24,6 +27,8 @@ MAX_BYTES = 512 * 1024
 # recipes' code, no game data; 2026-11-07)
 ALLOWED_BIG = {'tools/t2_remake_stage.py'}
 PATCHES = 'tools/data/t2-remake-patches'    # the Remake's picture patches: checked apart
+PAINT_PACK = 'tools/data/legacy-paint.t2l'  # the Legacy costumes' paint pack (the user's paint, mixed with the T2 disc's key)
+DATA_KINDS = {'.json', '.txt', '.ttf'}      # what else tools/data may hold
 
 
 def cmake_list(text: str, name: str) -> list[str]:
@@ -40,6 +45,22 @@ def tracked_files() -> list[Path]:
         return [ADDON / p for p in out.splitlines() if p]
     except (OSError, subprocess.CalledProcessError):
         return [p for p in ADDON.rglob('*') if p.is_file() and '.git' not in p.parts and 'build' not in p.parts]
+
+
+def paint_pack(path: Path) -> list[str]:
+    """The paint pack: it reads as one, and no layer shows as a picture (its PNGs mixed)."""
+    sys.path.insert(0, str(ADDON / 'tools'))
+    try:
+        from legacy import pack
+        data = path.read_bytes()
+        pack.header(data)
+    except ImportError as error:        # numpy
+        return [f'{PAINT_PACK}: cannot check ({error})']
+    except ValueError as error:
+        return [f'{PAINT_PACK}: {error}']
+    if b'IHDR' in data or b'\x89PNG' in data: return [f'{PAINT_PACK}: a picture shows in it (not mixed?)']
+    if path.stat().st_size > MAX_BYTES: return [f'{PAINT_PACK}: {path.stat().st_size} bytes (limit {MAX_BYTES})']
+    return []
 
 
 def main() -> int:
@@ -99,6 +120,11 @@ def main() -> int:
             if path.suffix != '.t2p': errors.append(f'{rel}: not a picture patch')
             else: patches.append(path)
             continue
+        if rel == PAINT_PACK:
+            errors += paint_pack(path)
+            continue
+        if rel.startswith('tools/data/') and path.suffix.lower() not in DATA_KINDS:
+            errors.append(f'{rel}: not a kind tools/data holds (a plain picture? the paint goes into {PAINT_PACK})')
         if path.suffix.lower() in FORBIDDEN_SUFFIXES: errors.append(f'{rel}: game-data file type')
         if path.is_file() and path.stat().st_size > MAX_BYTES and rel not in ALLOWED_BIG:
             errors.append(f'{rel}: {path.stat().st_size} bytes (limit {MAX_BYTES}; game data?)')

@@ -1,7 +1,8 @@
 /* tests/test_skins.py: src/skins/tmst_skins_rows.c built alone.
  *   rows <id> <guest> <third> <rp> <variants> <guest_files> <start_busy> [same]
  * same: five digits, 1 + the earlier variant each variant's files are (0 none);
- * extras: skin:button pairs ("0:4000,3:8000"), the fighter's skins.
+ * extras: skin:button pairs ("0:4000,3:8000"), the fighter's skins;
+ * an argument L:<variants> ("L:567"): the Legacy Costume Pack's costumes, each its variant.
  * prints one line per row: label button costume variant. */
 #include "tmst_skins_rows.h"
 #include <stdio.h>
@@ -9,6 +10,8 @@
 #include <string.h>
 
 int main(int argc, char **argv) {
+    const char *legacy = NULL;
+    if (argc >= 10 && !strncmp(argv[argc - 1], "L:", 2)) legacy = argv[--argc] + 2;
     if (argc >= 9 && argc <= 11 && !strcmp(argv[1], "rows")) {
         TmstSkinFacts f;
         memset(&f, 0, sizeof f);
@@ -23,6 +26,7 @@ int main(int argc, char **argv) {
             p += used;
             if (*p == ',') p++;
         }
+        for (const char *p = legacy; p && *p && f.legacies < TMST_SKIN_LEGACY_MAX; p++) f.legacy_variant[f.legacies++] = *p - '0';
         TmstSkinRow rows[TMST_SKIN_ROWS_MAX];
         int n = tmst_skin_rows(&f, rows, TMST_SKIN_ROWS_MAX);
         for (int i = 0; i < n; i++) {

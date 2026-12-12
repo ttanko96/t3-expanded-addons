@@ -12,6 +12,12 @@
  *                any without the import): the game's punch, kick and third
  *                costume (the third once unlocked, 0x80097EF4), the
  *                Expanded's model;
+ *   LEGACY 1..3  the Legacy Costume Pack's (src/legacy/tmst_legacy.h, only
+ *                with it and the Skin Selector on): costumes of the sample's
+ *                PS1 skins rebuilt on the native's TTT1 model, each a TTT1
+ *                variant of its own (5..7, the files P6..P8 the pack hands
+ *                over); square, the punch costume (the user's request,
+ *                2026-11-30: before the EXTRA rows);
  *   EXTRA 1..n   the Expanded's skins of the fighter (its outfit gallery's
  *                catalog, those whose pack the OpenGL renderer loaded): the
  *                key of the costume each is drawn over (square punch, cross
@@ -34,14 +40,14 @@
 extern "C" {
 #endif
 
-enum { TMST_ROW_T3, TMST_ROW_TTT, TMST_ROW_EXTRA };
-enum { TMST_SKIN_ROWS_MAX = 16, TMST_SKIN_EXTRAS_MAX = 8 };
+enum { TMST_ROW_T3, TMST_ROW_TTT, TMST_ROW_EXTRA, TMST_ROW_LEGACY };
+enum { TMST_SKIN_ROWS_MAX = 16, TMST_SKIN_EXTRAS_MAX = 8, TMST_SKIN_LEGACY_MAX = 3 };
 typedef struct {
     int kind;             /* TMST_ROW_* */
     int number;           /* P1 = 1 ..; EXTRA 1 .. */
     uint16_t button;      /* the pad bit that picks it (0x8000 square ... 0x0800 R1) */
     unsigned costume;     /* the game's: 0 punch, 1 kick, 2 third */
-    int variant;          /* TTT1 model 0..4, -1 the PS1 model (T3) or a guest's */
+    int variant;          /* TTT1 model 0..4 (a LEGACY's 5..7), -1 the PS1 model (T3) or a guest's */
     int skin;             /* EXTRA: the gallery's skin, else -1 */
     int plain;            /* a native without TTT1 models: "P1" */
     int t3;               /* a stock fighter's Tekken 3 costume on its TTT1 model: "T3 P<t3>", else 0 */
@@ -62,13 +68,15 @@ typedef struct {
     int extras;           /* the fighter's skins (a native) */
     int extra_skin[TMST_SKIN_EXTRAS_MAX];        /* each one's T3_SKIN_* */
     uint16_t extra_button[TMST_SKIN_EXTRAS_MAX]; /* the key of the costume it is drawn over */
+    int legacies;         /* the Legacy Costume Pack's costumes of the fighter (a native, a guest) */
+    int legacy_variant[TMST_SKIN_LEGACY_MAX];    /* each one's TTT1 variant (5..7) */
 } TmstSkinFacts;
 
 enum { TMST_MOKUJIN = 15, TMST_GON = 17, TMST_ANNA = 18, TMST_DRB = 19, TMST_NATIVES = 21 };
 
 /* The rows of a fighter, up to `max`; returns how many. */
 int tmst_skin_rows(const TmstSkinFacts *f, TmstSkinRow *rows, int max);
-/* "TTT P4", "P1", "EXTRA 2". */
+/* "TTT P4", "P1", "LEGACY 1", "EXTRA 2". */
 void tmst_skin_row_label(const TmstSkinRow *r, char *out, unsigned size);
 
 #ifdef __cplusplus

@@ -42,6 +42,7 @@ STEP_TEXT = {
     'jukebox_titles': ('Updating the Jukebox’s title lists', ''),
     'tekken3_portraits': ('Taking the Tekken 3 portraits', 'Tournament Mode’s pictures of the Tekken 3 fighters, from your Tekken 3 disc.'),
     'tekken3_models': ('Taking Tekken 3 models for the Skin Selector', 'Gon’s and Dr. B’s models and the skins’ costumes for its preview, from your Tekken 3 disc.'),
+    'legacy_costumes': ('Making the Legacy Costume Pack', 'Older skins made again on the Tekken Tag models, from your TTT1 import (and your Tekken 2 disc). A few seconds.'),
 }
 
 

@@ -52,6 +52,7 @@
 #include "tmst_tournament_costume.h"
 #include "tmst_costume.h"
 #include "tmst_files.h"
+#include "tmst_legacy.h"
 #include "cpu_state.h"
 #include "mod_plugins.h"
 #include "memcard.h"
@@ -459,17 +460,31 @@ static TmstCostume opponent_costume_skin(const Fighter *f, int *skin) {
         if (id < STOCK) {
             int skins[8]; unsigned costumes[8];
             int extras = cat == TMST_CAT_EXTRA ? opponent_extras(f, skins, costumes) : 0;
+            /* The Legacy Costume Pack's (Panda and Tiger, fighters of their own here: none). */
+            if (cat == TMST_CAT_LEGACY && strcmp(f->key, "panda") && strcmp(f->key, "tiger")) extras = tmst_legacy_count(id);
             /* the draw kept for the match: one extra a fighter and match */
             unsigned draw = ((unsigned)(mt.match + 1) * 2654435761u) ^ (id * 40503u);
             TmstCostume c = tmst_costume_native_cat(cat, number, f->key, native_has, &id,
                                                     (int)(psx_mod_read_word(THIRD_COSTUMES) >> id & 1), extras, draw >> 8);
+            if (cat == TMST_CAT_LEGACY && c.extra >= 0 && c.extra < extras) {   /* its costume's own TTT1 variant */
+                c.variant = tmst_legacy_variant(id, c.extra + 1); c.costume = 0; c.ps1 = 0; c.extra = -1;
+                return c;
+            }
             if (c.extra >= 0 && c.extra < extras) {          /* its skin, over its costume, on the PS1 model */
                 c.costume = costumes[c.extra]; c.ps1 = 1;
                 if (skin) *skin = skins[c.extra];
             }
             return c;
         }
-        return tmst_costume_guest_cat(cat, number, tekken3_guest_costume_files ? tekken3_guest_costume_files(id) : 1u, 0, id);
+        /* A guest's Legacy costumes (P.Jack's, 2026-12-01): one drawn for the match, its own
+         * files (costume 5..7, in `variant`; the game's costume stays its P1). */
+        int legacies = cat == TMST_CAT_LEGACY ? tmst_legacy_count(id) : 0;
+        unsigned draw = ((unsigned)(mt.match + 1) * 2654435761u) ^ (id * 40503u);
+        TmstCostume c = tmst_costume_guest_cat(cat, number, tekken3_guest_costume_files ? tekken3_guest_costume_files(id) : 1u,
+                                               legacies, draw >> 8);
+        if (c.extra >= 0 && c.extra < legacies) c.variant = tmst_legacy_variant(id, c.extra + 1);
+        c.extra = -1;
+        return c;
     }
     if (id < STOCK)
         return tmst_costume_native(player_key(), f->key, native_has, &id, (int)(psx_mod_read_word(THIRD_COSTUMES) >> id & 1));
@@ -1020,6 +1035,8 @@ static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
     }
     const Fighter *f = cpu_member(slot, id);
     if (!f || id < STOCK) return TMST_MODEL_PASS;
+    TmstCostume legacy = opponent_costume(f);
+    if (legacy.variant >= 5) { costume_told(f, "LEGACY costume", legacy.variant); return legacy.variant; }
     unsigned c = tmst_costume_guest(player_key(), value).costume;
     costume_told(f, "costume", (int)c);
     return (int)c;

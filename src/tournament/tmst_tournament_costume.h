@@ -50,10 +50,13 @@ TmstCostume tmst_costume_guest(int key, unsigned have);
  *           imported, the model the fighter's own: Kuma's LK / RK and Eddy's
  *           Start are Panda's and Tiger's), else its T3 equivalent (LP, RP
  *           P1; LK, RK P2; Start P3); Panda and Tiger as tmst_costume_native;
- *   EXTRA   one of the opponent's `extras` (draw % extras), none: T3 P1.
+ *   EXTRA   one of the opponent's `extras` (draw % extras), none: T3 P1;
+ *   LEGACY  the same with its Legacy Costume Pack's costumes for `extras`
+ *           (c.extra the costume's index; the caller makes it its TTT1
+ *           variant), none: T3 P1 (the user's decision, 2026-11-30).
  * A guest: costume k - 1 (TTT by the variant's costume), P2 / P3 without
  * their files P1; EXTRA as a native's. */
-enum { TMST_CAT_T3, TMST_CAT_TTT, TMST_CAT_EXTRA };
+enum { TMST_CAT_T3, TMST_CAT_TTT, TMST_CAT_EXTRA, TMST_CAT_LEGACY };
 TmstCostume tmst_costume_native_cat(int cat, int number, const char *who, TmstHasVariant has, void *ctx,
                                     int third_unlocked, int extras, unsigned draw);
 TmstCostume tmst_costume_guest_cat(int cat, int number, unsigned have, int extras, unsigned draw);

@@ -20,6 +20,14 @@ static uint16_t third_key(const TmstSkinFacts *f) {
     return f->start_busy ? TRIANGLE : START;
 }
 
+/* The Legacy Costume Pack's after the TTT (or P) rows, before the EXTRA ones:
+ * LEGACY 1..n, square (the punch costume), each its own TTT1 variant. */
+static int add_legacies(const TmstSkinFacts *f, TmstSkinRow *rows, int n, int max) {
+    for (int k = 0; k < f->legacies && k < TMST_SKIN_LEGACY_MAX; k++)
+        if (f->legacy_variant[k] >= 5) n = add(rows, n, max, TMST_ROW_LEGACY, k + 1, SQUARE, 0, f->legacy_variant[k]);
+    return n;
+}
+
 /* The fighter's skins after its other rows: EXTRA 1..n, each on the key of its costume. */
 static int add_extras(const TmstSkinFacts *f, TmstSkinRow *rows, int n, int max) {
     for (int k = 0; k < f->extras && k < TMST_SKIN_EXTRAS_MAX; k++) {
@@ -48,7 +56,7 @@ int tmst_skin_rows(const TmstSkinFacts *f, TmstSkinRow *rows, int max) {
         if (f->guest_files & 2) n = add(rows, n, max, TMST_ROW_TTT, 2, CROSS, 1, -1);
         if (f->guest_files & 4) n = add(rows, n, max, TMST_ROW_TTT, 3, f->start_busy ? TRIANGLE : START, 2, -1);
         for (int i = 0; i < n; i++) rows[i].shown = i + 1;
-        return n;
+        return add_legacies(f, rows, n, max);     /* LEGACY 1..n after them (P.Jack's, 2026-12-01) */
     }
     if (f->id >= TMST_NATIVES) return 0;
     if (!(f->variants & 0x1f)) {                  /* no TTT1 model (Gon, Dr. B; no import): the game's costumes */
@@ -61,7 +69,7 @@ int tmst_skin_rows(const TmstSkinFacts *f, TmstSkinRow *rows, int max) {
             rows[i].plain = 1;
             if (f->id == TMST_GON || f->id == TMST_DRB) rows[i].t3 = rows[i].number;
         }
-        return add_extras(f, rows, n, max);
+        return add_extras(f, rows, add_legacies(f, rows, n, max), max);
     }
     /* Each variant's row (its button, the game's costume). Triangle picks the RP
      * model only with its file (rp_model); Start's model is the third costume's,
@@ -96,13 +104,14 @@ int tmst_skin_rows(const TmstSkinFacts *f, TmstSkinRow *rows, int max) {
         if (i < t3_count) rows[n].t3 = ++t3; else rows[n].shown = ++ttt;
         n++;
     }
-    return add_extras(f, rows, n, max);
+    return add_extras(f, rows, add_legacies(f, rows, n, max), max);
 }
 
 void tmst_skin_row_label(const TmstSkinRow *r, char *out, unsigned size) {
     if (!out || !size) return;
     if (!r) { out[0] = 0; return; }
     if (r->kind == TMST_ROW_EXTRA) snprintf(out, size, "EXTRA %d", r->number);
+    else if (r->kind == TMST_ROW_LEGACY) snprintf(out, size, "LEGACY %d", r->number);
     else if (r->t3) snprintf(out, size, "T3 P%d", r->t3);
     else if (r->plain) snprintf(out, size, "P%d", r->number);
     else snprintf(out, size, "%s P%d", r->kind == TMST_ROW_T3 ? "T3" : "TTT", r->shown);
