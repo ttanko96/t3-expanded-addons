@@ -1,7 +1,8 @@
 /* tests/test_skins.py: src/skins/tmst_skins_rows.c built alone.
  *   rows <id> <guest> <third> <rp> <variants> <guest_files> <start_busy> [same]
  * same: five digits, 1 + the earlier variant each variant's files are (0 none);
- * extras: skin:button pairs ("0:4000,3:8000"), the fighter's skins;
+ * extras: skin:button pairs ("0:4000,3:8000"), the fighter's skins; skin:button:card
+ * an add-on's card ("-1:4000:3", its gallery index 3);
  * an argument L:<variants> ("L:567"): the Legacy Costume Pack's costumes, each its variant.
  * prints one line per row: label button costume variant. */
 #include "tmst_skins_rows.h"
@@ -20,10 +21,11 @@ int main(int argc, char **argv) {
         f.guest_files = (unsigned)strtoul(argv[7], NULL, 0); f.start_busy = atoi(argv[8]);
         for (int v = 0; argc >= 10 && v < 5 && argv[9][v]; v++) f.same[v] = (unsigned char)(argv[9][v] - '0');
         for (const char *p = argc == 11 ? argv[10] : ""; *p && f.extras < TMST_SKIN_EXTRAS_MAX;) {
-            int skin; unsigned button, used = 0;
+            int skin, card = -1; unsigned button, used = 0, more = 0;
             if (sscanf(p, "%d:%x%n", &skin, &button, &used) != 2) break;
-            f.extra_skin[f.extras] = skin; f.extra_button[f.extras++] = (uint16_t)button;
             p += used;
+            if (*p == ':' && sscanf(p, ":%d%n", &card, &more) == 1) p += more;
+            f.extra_skin[f.extras] = skin; f.extra_card[f.extras] = card; f.extra_button[f.extras++] = (uint16_t)button;
             if (*p == ',') p++;
         }
         for (const char *p = legacy; p && *p && f.legacies < TMST_SKIN_LEGACY_MAX; p++) f.legacy_variant[f.legacies++] = *p - '0';
@@ -32,7 +34,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < n; i++) {
             char label[16];
             tmst_skin_row_label(&rows[i], label, sizeof label);
-            printf("%s %04X %u %d %d\n", label, rows[i].button, rows[i].costume, rows[i].variant, rows[i].skin);
+            printf("%s %04X %u %d %d %d\n", label, rows[i].button, rows[i].costume, rows[i].variant, rows[i].skin, rows[i].card);
         }
         return 0;
     }

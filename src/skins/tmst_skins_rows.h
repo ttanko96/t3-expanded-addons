@@ -22,7 +22,12 @@
  *                catalog, those whose pack the OpenGL renderer loaded): the
  *                key of the costume each is drawn over (square punch, cross
  *                kick), on the PS1 model (the skin is a texture of the PS1
- *                costume's), the skin worn in the fights (F5).
+ *                costume's), the skin worn in the fights (F5); then another
+ *                add-on's cards in that gallery (Jarkins' skin and guest
+ *                packs: extra, no stock skin; the user's request,
+ *                2026-12-13), a native's and a guest's alike, each taken
+ *                through the gallery (card: its index there), the model and
+ *                paint the add-on's own.
  *
  * Each row says which button picks it (the panel hands it to the game, as
  * a press of the player's) and what the game and the Expanded then make of
@@ -49,6 +54,7 @@ typedef struct {
     unsigned costume;     /* the game's: 0 punch, 1 kick, 2 third */
     int variant;          /* TTT1 model 0..4 (a LEGACY's 5..7), -1 the PS1 model (T3) or a guest's */
     int skin;             /* EXTRA: the gallery's skin, else -1 */
+    int card;             /* EXTRA: another add-on's card, its index in the fighter's gallery, else -1 */
     int plain;            /* a native without TTT1 models: "P1" */
     int t3;               /* a stock fighter's Tekken 3 costume on its TTT1 model: "T3 P<t3>", else 0 */
     int shown;            /* the number in its name ("TTT P<shown>") */
@@ -65,8 +71,9 @@ typedef struct {
                             * none (Mokujin's RK and Start: his LK and RP); left out where that one is shown */
     unsigned guest_files; /* a guest: bit c, its costume c's files */
     int start_busy;       /* Team Battle, Tekken Ball: Start is no pick */
-    int extras;           /* the fighter's skins (a native) */
-    int extra_skin[TMST_SKIN_EXTRAS_MAX];        /* each one's T3_SKIN_* */
+    int extras;           /* the fighter's skins (a native), then the add-ons' cards (a native, a guest) */
+    int extra_skin[TMST_SKIN_EXTRAS_MAX];        /* each one's T3_SKIN_* (-1 a card) */
+    int extra_card[TMST_SKIN_EXTRAS_MAX];        /* a card's gallery index, -1 a skin */
     uint16_t extra_button[TMST_SKIN_EXTRAS_MAX]; /* the key of the costume it is drawn over */
     int legacies;         /* the Legacy Costume Pack's costumes of the fighter (a native, a guest) */
     int legacy_variant[TMST_SKIN_LEGACY_MAX];    /* each one's TTT1 variant (5..7) */

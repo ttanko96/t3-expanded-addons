@@ -7,7 +7,7 @@ enum { SQUARE = 0x8000, CROSS = 0x4000, CIRCLE = 0x2000, TRIANGLE = 0x1000, R1 =
 static int add(TmstSkinRow *rows, int n, int max, int kind, int number, uint16_t button, unsigned costume, int variant) {
     if (n >= max || !button) return n;
     TmstSkinRow *r = &rows[n];
-    r->kind = kind; r->number = number; r->button = button; r->costume = costume; r->variant = variant; r->skin = -1;
+    r->kind = kind; r->number = number; r->button = button; r->costume = costume; r->variant = variant; r->skin = -1; r->card = -1;
     r->plain = 0; r->t3 = 0; r->shown = number;
     return n + 1;
 }
@@ -28,7 +28,8 @@ static int add_legacies(const TmstSkinFacts *f, TmstSkinRow *rows, int n, int ma
     return n;
 }
 
-/* The fighter's skins after its other rows: EXTRA 1..n, each on the key of its costume. */
+/* The fighter's skins after its other rows: EXTRA 1..n, each on the key of its costume
+ * (an add-on's card on the key the gallery hands the game for it). */
 static int add_extras(const TmstSkinFacts *f, TmstSkinRow *rows, int n, int max) {
     for (int k = 0; k < f->extras && k < TMST_SKIN_EXTRAS_MAX; k++) {
         uint16_t b = f->extra_button[k];
@@ -36,7 +37,7 @@ static int add_extras(const TmstSkinFacts *f, TmstSkinRow *rows, int n, int max)
         if (b == START && f->start_busy) continue;
         int was = n;
         n = add(rows, n, max, TMST_ROW_EXTRA, n + 1, b, costume, -1);
-        if (n > was) rows[was].skin = f->extra_skin[k];
+        if (n > was) { rows[was].skin = f->extra_skin[k]; rows[was].card = f->extra_card[k]; }
     }
     int k = 0;
     for (int i = 0; i < n; i++) if (rows[i].kind == TMST_ROW_EXTRA) rows[i].number = rows[i].shown = ++k;
@@ -56,7 +57,8 @@ int tmst_skin_rows(const TmstSkinFacts *f, TmstSkinRow *rows, int max) {
         if (f->guest_files & 2) n = add(rows, n, max, TMST_ROW_TTT, 2, CROSS, 1, -1);
         if (f->guest_files & 4) n = add(rows, n, max, TMST_ROW_TTT, 3, f->start_busy ? TRIANGLE : START, 2, -1);
         for (int i = 0; i < n; i++) rows[i].shown = i + 1;
-        return add_legacies(f, rows, n, max);     /* LEGACY 1..n after them (P.Jack's, 2026-12-01) */
+        /* LEGACY 1..n after them (P.Jack's, 2026-12-01), then the add-ons' cards (EXTRA). */
+        return add_extras(f, rows, add_legacies(f, rows, n, max), max);
     }
     if (f->id >= TMST_NATIVES) return 0;
     if (!(f->variants & 0x1f)) {                  /* no TTT1 model (Gon, Dr. B; no import): the game's costumes */
