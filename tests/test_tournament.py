@@ -48,9 +48,10 @@ class TournamentTest(unittest.TestCase):
 
     # ---- pools -------------------------------------------------------------------
     def pools(self):
-        out = {}; self.out = {}
+        out = {}; self.out = {}; self.dr = {}
         for line in self.run_exe('pools'):
-            tid, boss, keys = line.split('|')
+            tid, boss, dr, keys = line.split('|')
+            self.dr[tid] = int(dr)
             out[tid] = (boss, keys.split() if not keys.startswith('*') else None)
             if keys.startswith('*'): self.out[tid] = [k[1:] for k in keys.split()[1:]]
         return out
@@ -63,6 +64,7 @@ class TournamentTest(unittest.TestCase):
         self.assertEqual([len(p[t][1]) for t in ('t1', 't2', 't3')], [17, 25, 23])
         self.assertIsNone(p['ttt'][1]); self.assertIsNone(p['free'][1])
         self.assertEqual(self.out, {'ttt': ['gon', 'drb'], 'free': []})
+        self.assertEqual(self.dr, {'t1': 0, 't2': 0, 't3': 0, 'ttt': 0, 'free': 1})   # issue #39: DR only in Free
         self.assertTrue(set(p['t1'][1]) < set(p['t2'][1]))
         for t in ('t1', 't2', 't3'):
             keys = p[t][1]

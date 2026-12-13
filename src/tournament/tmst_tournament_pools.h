@@ -21,6 +21,8 @@ typedef struct {
     const char *const *out;          /* with the whole roster: those left out, NULL-terminated; NULL none */
     const char *boss;                /* the fixed Grand Final boss; NULL = drawn from the roster at each start */
     const char *boss2;               /* the boss's second form, its second round (Kazuya, then Devil); NULL none */
+    int dr;                          /* the Expanded's DR characters (those its DR page lets choose) in the pool too:
+                                        the Free Tournament's only (issue #39) */
 } TmstTourney;
 
 const TmstTourney *tmst_tourney(int t);

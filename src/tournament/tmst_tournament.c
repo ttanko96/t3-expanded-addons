@@ -73,6 +73,10 @@
 /* The Expanded's TTT1 roster (weak: absent without it). */
 extern const char *tekken3_guest_key(unsigned id) __attribute__((weak));
 extern unsigned tekken3_ttt1_grid_character(unsigned cell) __attribute__((weak));
+/* Its DR characters (Expanded 1.6.0, IDs 41..): DR character j of an ID, else
+ * -1; a key's ID, -1 for a locked one (shown darkened, never chosen nor drawn). */
+extern int tekken3_dr_character(unsigned id) __attribute__((weak));
+extern int tekken3_guest_id(const char *key) __attribute__((weak));
 extern int tekken3_ttt1_selector_page(void) __attribute__((weak));
 /* The Expanded's MOVESET card and the CPU's moves (weak too). */
 extern int tekken3_native_moves_available(unsigned id) __attribute__((weak));
@@ -104,7 +108,7 @@ static const char *const stock_names[STOCK] = {"PAUL PHOENIX","FOREST LAW","LEI 
 static int on;                         /* the feature, at activation */
 
 /* ---- the roster this install has ------------------------------------------- */
-typedef struct { char key[KEY]; char name[40]; unsigned id, costume; } Fighter;
+typedef struct { char key[KEY]; char name[40]; unsigned id, costume; int dr; } Fighter;
 static Fighter roster[MAX_FIGHTERS];
 static int roster_n;
 
@@ -120,9 +124,10 @@ static const char *full_name(const char *key) {
         if (!strcasecmp(full_names[i][0], key)) return full_names[i][1];
     return NULL;
 }
-/* A guest's name: its full name, else <game>/mods/ttt1/<Key>-T3-label.txt,
- * whatever the key's case. */
-static void guest_label(const char *key, char *out, size_t size) {
+/* A guest's name: its full name, else <game>/mods/ttt1/<Key>-T3-label.txt (a
+ * DR character's <Key>-DR-label.txt, issue #39), whatever the key's case. */
+static void guest_label(const char *key, int dr, char *out, size_t size) {
+    const char *family = dr ? "DR" : "T3";
     snprintf(out, size, "%s", key);
     if (full_name(key)) { snprintf(out, size, "%s", full_name(key)); return; }
     const char *base = SDL_GetBasePath();
@@ -132,12 +137,12 @@ static void guest_label(const char *key, char *out, size_t size) {
 #endif
     char path[4400] = "";
 #ifdef _WIN32
-    char pattern[4300]; snprintf(pattern, sizeof pattern, "%s\\%s-T3-label.txt", dir, key);
+    char pattern[4300]; snprintf(pattern, sizeof pattern, "%s\\%s-%s-label.txt", dir, key, family);
     WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(pattern, &fd);       /* case-insensitive on Windows */
     if (h != INVALID_HANDLE_VALUE) { snprintf(path, sizeof path, "%s\\%s", dir, fd.cFileName); FindClose(h); }
 #else
     DIR *d = opendir(dir); struct dirent *e;
-    char want[96]; snprintf(want, sizeof want, "%s-T3-label.txt", key);
+    char want[96]; snprintf(want, sizeof want, "%s-%s-label.txt", key, family);
     while (d && (e = readdir(d))) if (!strcasecmp(e->d_name, want)) { snprintf(path, sizeof path, "%s/%s", dir, e->d_name); break; }
     if (d) closedir(d);
 #endif
@@ -153,10 +158,12 @@ static void guest_label(const char *key, char *out, size_t size) {
     }
     for (char *p = out; *p; p++) *p = (char)toupper((unsigned char)*p);
 }
+static int is_dr(unsigned id) { return tekken3_dr_character && tekken3_dr_character(id) >= 0; }
 static void add_fighter(const char *key, const char *name, unsigned id, unsigned costume) {
     if (roster_n >= MAX_FIGHTERS || strlen(key) >= KEY) return;
     Fighter *f = &roster[roster_n++];
     snprintf(f->key, KEY, "%s", key); snprintf(f->name, sizeof f->name, "%s", name); f->id = id; f->costume = costume;
+    f->dr = is_dr(id);
 }
 /* The stock fighters, Panda (Kuma's second costume) and Tiger (Eddy's third),
  * the Expanded's guests: read once, when the grid first opens (the guests'
@@ -172,12 +179,17 @@ static void build_roster(void) {
     for (unsigned id = GUEST_FIRST; tekken3_guest_key && id < GUEST_FIRST + GUEST_MAX; id++) {
         const char *key = tekken3_guest_key(id);
         if (!key) break;
-        char name[40]; guest_label(key, name, sizeof name);
+        /* A DR character only as its DR page lets choose it: a locked one (not
+         * finished) never (issue #39). */
+        if (is_dr(id) && (!tekken3_guest_id || tekken3_guest_id(key) < 0)) continue;
+        char name[40]; guest_label(key, is_dr(id), name, sizeof name);
         add_fighter(key, name, id, 0);
-        art_load_guest(key);
+        art_load_guest(key, is_dr(id));
     }
-    art_load_guest("panda"); art_load_guest("tiger");
-    tmst_log("tournament: %d fighters in the roster", roster_n);
+    art_load_guest("panda", 0); art_load_guest("tiger", 0);
+    int dr = 0;
+    for (int i = 0; i < roster_n; i++) dr += roster[i].dr;
+    tmst_log("tournament: %d fighters in the roster, %d of them DR (the Free Tournament's only)", roster_n, dr);
 }
 static int roster_find(const char *key) {
     for (int i = 0; key && i < roster_n; i++) if (!strcmp(roster[i].key, key)) return i;
@@ -203,6 +215,12 @@ static void progress_path(void) {
     snprintf(progress_file, sizeof progress_file, "%.*s/tournament.txt", n, slash ? card : ".");
 }
 
+/* Fighter i in tournament t: a DR character only where the tournament takes
+ * them, the Free Tournament (issue #39). */
+static int in_tourney(int t, int i) {
+    const TmstTourney *d = tmst_tourney(t);
+    return i >= 0 && i < roster_n && tmst_tourney_has(t, roster[i].key) && (!roster[i].dr || d->dr);
+}
 /* A tournament's fighters in this install (roster indices; the boss's second
  * form never in the bracket), its boss's index (-1 drawn at the start, -2
  * missing). Returns how many. */
@@ -210,7 +228,7 @@ static int pool_of(int t, int *pool, int *boss) {
     const TmstTourney *d = tmst_tourney(t);
     int n = 0;
     for (int i = 0; i < roster_n; i++)
-        if (tmst_tourney_has(t, roster[i].key) && !(d->boss2 && !strcmp(d->boss2, roster[i].key))) pool[n++] = i;
+        if (in_tourney(t, i) && !(d->boss2 && !strcmp(d->boss2, roster[i].key))) pool[n++] = i;
     *boss = d->boss ? roster_find(d->boss) : -1;
     if (d->boss && *boss < 0) *boss = -2;
     return n;
@@ -224,7 +242,7 @@ static int playable(int t) {
  * form are not). */
 static int allowed_key(int t, const char *key) {
     const TmstTourney *d = tmst_tourney(t);
-    return key && roster_find(key) >= 0 && tmst_tourney_has(t, key) && !(d->boss && !strcmp(d->boss, key)) &&
+    return key && in_tourney(t, roster_find(key)) && !(d->boss && !strcmp(d->boss, key)) &&
            !(d->boss2 && !strcmp(d->boss2, key));
 }
 /* A grid cell's fighter (any costume): allowed when one of its identities is. */
@@ -286,9 +304,11 @@ static void restrict_grid(int t) {
     if (unified()) return;
     uint32_t b = block(0), mask = psx_mod_read_word(b + B_MASK), keep = mask;
     int page = tekken3_ttt1_selector_page ? tekken3_ttt1_selector_page() : 0;
-    if (page == 1) {
+    if (page == 1 || page == 2) {
+        /* The Tag page's guests, the DR page's characters (their bits share
+         * Jin..True Ogre's there, issue #39): each page its own. */
         for (unsigned id = GUEST_FIRST; tekken3_guest_key && id < GUEST_FIRST + GUEST_MAX && tekken3_guest_key(id); id++)
-            if (!allowed_id(t, id)) mask &= ~(1u << (id & 31));
+            if (is_dr(id) == (page == 2) && !allowed_id(t, id)) mask &= ~(1u << (id & 31));
     } else {
         for (unsigned id = 0; id < STOCK; id++) if (!allowed_id(t, id)) mask &= ~(1u << id);
     }
@@ -1262,7 +1282,9 @@ static void pick_tick(void) {
         if (t >= 20) { mt.step = STEP_PAGE; mt.step_at = tm.frames; }
         break;
     case STEP_PAGE:
-        if (page >= 0 && page != (id >= GUEST_FIRST)) {
+        /* The Tag page for a guest, the DR page (2, R2 once more) for a DR
+         * character (issue #39). */
+        if (page >= 0 && page != (is_dr(id) ? 2 : id >= GUEST_FIRST)) {
             if (t < 4) mt.hold = B_R2;
             else if (t >= 24) mt.step_at = tm.frames;
         } else { mt.step = STEP_CURSOR; mt.step_at = tm.frames; }

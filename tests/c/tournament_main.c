@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "pools")) {
         for (int t = 0; t < TMST_TOURNEYS; t++) {
             const TmstTourney *d = tmst_tourney(t);
-            printf("%s|%s%s%s|", d->id, d->boss ? d->boss : "-", d->boss2 ? "+" : "", d->boss2 ? d->boss2 : "");
+            printf("%s|%s%s%s|%d|", d->id, d->boss ? d->boss : "-", d->boss2 ? "+" : "", d->boss2 ? d->boss2 : "", d->dr);
             if (!d->keys) printf("*");
             for (const char *const *k = d->out; k && *k; k++) printf(" -%s", *k);
             for (const char *const *k = d->keys; k && *k; k++) printf("%s%s", k == d->keys ? "" : " ", *k);

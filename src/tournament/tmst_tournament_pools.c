@@ -18,11 +18,11 @@ static const char *const tekken3[] = {
 static const char *const not_in_tag[] = {"gon", "drb", NULL};       /* the user's choice, 2026-11-02 */
 
 static const TmstTourney tourneys[TMST_TOURNEYS] = {
-    {"t1", "TEKKEN 1 TOURNAMENT", tekken1, NULL, "heihachi", NULL},
-    {"t2", "TEKKEN 2 TOURNAMENT", tekken2, NULL, "kazuya", "devil"},
-    {"t3", "TEKKEN 3 TOURNAMENT", tekken3, NULL, "ogre", "trueogre"},
-    {"ttt", "TEKKEN TAG TOURNAMENT", NULL, not_in_tag, "unknown", NULL},
-    {"free", "FREE TOURNAMENT", NULL, NULL, NULL, NULL},
+    {"t1", "TEKKEN 1 TOURNAMENT", tekken1, NULL, "heihachi", NULL, 0},
+    {"t2", "TEKKEN 2 TOURNAMENT", tekken2, NULL, "kazuya", "devil", 0},
+    {"t3", "TEKKEN 3 TOURNAMENT", tekken3, NULL, "ogre", "trueogre", 0},
+    {"ttt", "TEKKEN TAG TOURNAMENT", NULL, not_in_tag, "unknown", NULL, 0},
+    {"free", "FREE TOURNAMENT", NULL, NULL, NULL, NULL, 1},
 };
 
 const TmstTourney *tmst_tourney(int t) { return t >= 0 && t < TMST_TOURNEYS ? &tourneys[t] : NULL; }

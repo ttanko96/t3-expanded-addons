@@ -66,6 +66,8 @@ The King of Iron Fist Tournament, as an additional game mode of its own.
     · Tekken 3 Tournament
     · Tekken Tag Tournament
     · Free Tournament.
+- **Dark Resurrection characters** (the Expanded's Tekken 5 DR Content): only in the Free Tournament, and only
+  those its DARK RESURRECTION page lets you choose (now Devil Jin); the locked ones never.
 - Up/down choose · ✕ enter · ○ back to the main menu.
 - **Your fighter:** Only the highlighted fighters take part in the tournament; the face
   buttons pick the costume (a fighter with a TTT1 moveset asks for it on the MOVESET card); the costume and model
