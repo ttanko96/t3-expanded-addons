@@ -6235,9 +6235,32 @@ def window_skies(cfg: dict, pic: np.ndarray, fb, vr: Vram) -> list:
         x0, y0, x1, y1 = cfg['crop']
         sx, sy = pic.shape[1] / (x1 - x0), pic.shape[0] / (y1 - y0)
         glass = np.zeros(pic.shape[:2], bool)
-        for wx0, wy0, wx1, wy1 in w['rects']:
-            glass[max(0, int((wy0 - y0) * sy)):int((wy1 - y0) * sy), max(0, int((wx0 - x0) * sx)):int((wx1 - x0) * sx)] = True
-        glass &= ((b > r + w.get('blue', 3)) | (lum > 40)) & ~warm
+        yy, xx = np.mgrid[0:pic.shape[0], 0:pic.shape[1]]
+        for wx0, wy0, wx1, wy1, *head in w['rects']:
+            px0, px1 = (wx0 - x0) * sx, (wx1 - x0) * sx
+            py0, py1 = (wy0 - y0) * sy, (wy1 - y0) * sy
+            if not head:
+                glass[max(0, int(py0)):int(py1), max(0, int(px0)):int(px1)] = True
+                continue
+            # a 5th number (the add-on's, the Remake Church, 2026-12-13):
+            # the window's shape, its arched head that many pixels tall (a
+            # half ellipse over the rectangle's width); -1 an ellipse (the
+            # rose window)
+            cx, rx = (px0 + px1) / 2, (px1 - px0) / 2
+            if head[0] < 0:
+                cy, ry = (py0 + py1) / 2, (py1 - py0) / 2
+                glass |= ((xx + 0.5 - cx) / rx) ** 2 + ((yy + 0.5 - cy) / ry) ** 2 <= 1
+                continue
+            hy = py0 + head[0] * sy
+            inside = (xx + 0.5 >= px0) & (xx + 0.5 < px1) & (yy + 0.5 >= py0) & (yy + 0.5 < py1)
+            arch = (yy + 0.5 >= hy) | (((xx + 0.5 - cx) / rx) ** 2 + ((yy + 0.5 - hy) / max(1e-6, hy - py0)) ** 2 <= 1)
+            glass |= inside & arch
+        if not w.get('whole'):
+            glass &= ((b > r + w.get('blue', 3)) | (lum > 40)) & ~warm
+        # "whole" (the add-on's, the Remake Church, 2026-12-13, the user's:
+        # "not all of the glass flashes, only patches"): the colour test
+        # left the amber, the red and the dark panes out; all of the
+        # window's glass flares up, its lead too (darker, as it is)
     else:
         glass = (sat > w.get('colourful', 60)) & (lum > w.get('bright', 45)) & ~warm
         glass[:w.get('from', 300)] = False
