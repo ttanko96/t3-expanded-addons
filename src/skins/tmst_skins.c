@@ -49,6 +49,7 @@ extern int tekken3_native_moves_available(unsigned id) __attribute__((weak));
 extern int tekken3_stage_select_open(void) __attribute__((weak));
 extern const char *tekken3_ttt1_asset_root(void) __attribute__((weak));
 extern const char *tekken3_guest_key(unsigned id) __attribute__((weak));
+extern int tekken3_guest_sfx_pack_path(unsigned id, char *out, size_t size) __attribute__((weak));
 
 enum { SCREEN = 0x800ae204, PHASE = 0x800ae224, MODE = 0x800afa88, MENU = 4, SELECT_SCREEN = 9, VS_SCREEN = 10,
        TEAM_BATTLE = 2, PRACTICE = 5, TEKKEN_BALL = 7, TEKKEN_FORCE = 8, ABSENT = 22, CHOOSING = 1, CHOOSING_CPU = 3,
@@ -313,6 +314,9 @@ static void facts(unsigned id, TmstSkinFacts *f) {
     f->rp_model = tekken3_ttt1_native_rp_model ? tekken3_ttt1_native_rp_model(id) : 0;
     for (unsigned v = 0; v < 5 && tekken3_ttt1_native_variant_file; v++)
         if (tekken3_ttt1_native_variant_file(id, v)) f->variants |= 1u << v;
+    /* L5: the cabinet's random cell's model (Xiaoyu's P8, her green one), no button's. */
+    if (tekken3_ttt1_native_variant_file && tekken3_ttt1_native_variant_file(id, TMST_RANDOM_CELL))
+        f->variants |= 1u << TMST_RANDOM_CELL;
     f->extras = extras_of(id, f->extra_skin, f->extra_button, TMST_SKIN_EXTRAS_MAX);
     add_cards(id, f);
     f->legacies = tmst_legacy_count(id);          /* the Legacy Costume Pack's (0 without it) */
@@ -570,6 +574,68 @@ static void cpu_apply(void) {
     if (psx_mod_read_half(COSTUMES + cpu * 2) != costume) psx_mod_write_half(COSTUMES + cpu * 2, (uint16_t)costume);
 }
 
+/* ---- Team Battle's Random fill (the user's request, 2026-12-13): Start on the team grid
+ * leaves a human's unpicked places to the game, and the Expanded redraws them
+ * (src/tekken3_ttt1_roster.c team_tick: 0x800AFAE1 + 13 * player, bytes 0..7 the members,
+ * ID * 4 + costume, 88 empty; +10 how many the player picked, +12 the size) and draws each
+ * native's model (src/tekken3_native_moves.c random_draw). The Skin Selector on, each such
+ * place draws once for the match among the Expanded's draw (one entry per TTT1 model it
+ * would draw under CPU COSTUME = TTT, one under TEKKEN 3), the fighter's EXTRA skins and
+ * its LEGACY costumes, each entry the same chance (tmst_skin_fill_pick); a skin or LEGACY
+ * drawn becomes the place's row, as if taken on the panel (keep_costumes, model_hook,
+ * slot_skin), the Expanded's draw clears it. The team's bytes are left alone (the Expanded
+ * would redraw the team): the costume is written on each fight's loading screen. Panda
+ * and Tiger (Kuma's kick, Eddy's third costume) keep the Expanded's draw. ---- */
+enum { TEAMS = MODE + 89, TEAM_STRIDE = 13, TEAM_PICKED = 10, TEAM_SIZE = 12, TEAM_EMPTY = 88, EDDY = 8, KUMA = 11 };
+static unsigned char fill_seen[2][8];
+static int fill_valid[2];
+static void fill_dress(unsigned p, unsigned id, unsigned costume) {
+    int skins[TMST_SKIN_EXTRAS_MAX]; uint16_t buttons[TMST_SKIN_EXTRAS_MAX];
+    int animal = (id == KUMA && costume == 1) || (id == EDDY && costume == 2);
+    int extras = !animal && id < TMST_NATIVES ? extras_of(id, skins, buttons, TMST_SKIN_EXTRAS_MAX) : 0;
+    int legacies = animal ? 0 : tmst_legacy_count(id), own = 1;
+    if (id < TMST_NATIVES && cpu_costume_ttt() && tekken3_ttt1_native_variant_file) {
+        static const unsigned variants[6] = {0, 1, 2, 3, 4, 7};   /* the Expanded's, the random cell's too */
+        int n = 0;
+        for (int i = 0; i < 6; i++) n += tekken3_ttt1_native_variant_file(id, variants[i]) != 0;
+        if (n) own = n;
+    }
+    int index, kind = tmst_skin_fill_pick(own, extras, legacies, (unsigned)rand() ^ frame * 2654435761u ^ id * 40503u, &index);
+    memset(&chosen[p][id], 0, sizeof chosen[p][id]);
+    chosen[p][id].skin = chosen[p][id].variant = chosen[p][id].card = -1;
+    if (kind == TMST_ROW_EXTRA) {
+        chosen[p][id].kind = TMST_ROW_EXTRA + 1; chosen[p][id].number = (unsigned char)(index + 1);
+        chosen[p][id].skin = (signed char)skins[index]; chosen[p][id].costume = (unsigned char)button_costume(buttons[index]);
+        tmst_log("skins: P%u's Random fill: fighter %u wears EXTRA %d (skin %d over costume %u; %d entries)", p + 1, id,
+                 index + 1, skins[index], chosen[p][id].costume, own + extras + legacies);
+    } else if (kind == TMST_ROW_LEGACY) {
+        chosen[p][id].kind = TMST_ROW_LEGACY + 1; chosen[p][id].number = (unsigned char)(index + 1);
+        chosen[p][id].variant = (signed char)tmst_legacy_variant(id, index + 1); chosen[p][id].costume = (unsigned char)costume;
+        tmst_log("skins: P%u's Random fill: fighter %u wears LEGACY %d (model %d; %d entries)", p + 1, id, index + 1,
+                 chosen[p][id].variant, own + extras + legacies);
+    } else
+        tmst_log("skins: P%u's Random fill: fighter %u keeps the Expanded's draw (%d of %d entries)", p + 1, id, own,
+                 own + extras + legacies);
+}
+/* Each loading screen: a human's team whose members changed since (the Expanded's redraw
+ * comes on the loading screen too) draws its filled places again. */
+static void fill_draw(void) {
+    if (mode() != TEAM_BATTLE || tmst_tournament_grid_state() != -1) return;
+    for (unsigned p = 0; p < 2; p++) {
+        if (!psx_mod_read_half(HUMANS + p * 2)) continue;
+        uint32_t team = TEAMS + p * TEAM_STRIDE;
+        unsigned size = psx_mod_read_byte(team + TEAM_SIZE), picked = psx_mod_read_byte(team + TEAM_PICKED);
+        if (size < 1 || size > 8 || picked >= size) continue;     /* the player picked them all */
+        unsigned char now[8];
+        for (unsigned i = 0; i < 8; i++) now[i] = (unsigned char)psx_mod_read_byte(team + i);
+        if (fill_valid[p] && !memcmp(now, fill_seen[p], sizeof now)) continue;
+        memcpy(fill_seen[p], now, sizeof now);
+        fill_valid[p] = 1;
+        for (unsigned i = picked; i < size; i++)
+            if (now[i] != TEAM_EMPTY && now[i] >> 2 < IDS) fill_dress(p, now[i] >> 2u, now[i] & 3u);
+    }
+}
+
 /* A mirror match (the same fighter in the same costume on both sides): the game moves player
  * 2 to the other costume (sel_costume_clash_fix), which drew the costume's P2 instead of the
  * row taken (the user's report, 2026-12-01: Practice, VS Mode+). Each human slot's row keeps
@@ -613,6 +679,10 @@ static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
         return kind == TMST_MODEL_NATIVE && tmst_legacy_of_variant(id, (unsigned)chosen[slot][id].variant)
                ? chosen[slot][id].variant : TMST_MODEL_PASS;
     if (k == TMST_ROW_EXTRA + 1 && chosen[slot][id].card >= 0) return TMST_MODEL_PASS;   /* an add-on's card: its model */
+    /* L5: the random cell's row (no button gives its model): its model (keep_costumes keeps
+     * its punch costume). */
+    if (k == TMST_ROW_TTT + 1 && chosen[slot][id].variant == TMST_RANDOM_CELL)
+        return kind == TMST_MODEL_NATIVE ? TMST_RANDOM_CELL : TMST_MODEL_PASS;
     return k == TMST_ROW_T3 + 1 || k == TMST_ROW_EXTRA + 1 ? -1 : TMST_MODEL_PASS;   /* an EXTRA: the PS1 costume its skin is drawn over */
 }
 
@@ -791,7 +861,7 @@ static void prims(TmstPrims *k) {
 static const char *const native_name[TMST_NATIVES] = {"Paul", "Law", "Lei", "King", "Yoshimitsu", "Nina", "Hwoarang",
     "Xiaoyu", "Eddy", "Jin", "Julia", "Kuma", "Bryan", "Heihachi", "Ogre", "Mokujin", "Gunjack", "Gon", "Anna", "Drb",
     "Trueogre"};
-enum { ANNA_ID = 18, MOKUJIN_ID = 15 };
+enum { ANNA_ID = 18, MOKUJIN_ID = 15, GUNJACK_ID = 16 };
 static const char *idle_name(unsigned id) {
     return id == TMST_DRB ? "Bryan" : id == MOKUJIN_ID || id == TMST_GON ? "Paul" : id < TMST_NATIVES ? native_name[id] : "Paul";
 }
@@ -919,9 +989,18 @@ static int row_files(const Panel *q, char *model, char *tim, char *idle, size_t 
         snprintf(name, sizeof name, "%s", key);
         if (name[0] >= 'a' && name[0] <= 'z') name[0] = (char)(name[0] - 'a' + 'A');
         int n = r->kind == TMST_ROW_LEGACY ? r->variant + 1 : r->number;   /* a LEGACY: its costume's (P6..) */
-        snprintf(model, size, "%s/%s-TTT1-arcade-P%d.3dm", root, name, n);
-        snprintf(tim, size, "%s/%s-TTT1-arcade-P%d.tim", root, name, n);
-        snprintf(idle, size, "%s/%s-TTT1-idle.poses", root, name);
+        /* L5: the files' prefix as the Expanded names them (its roster's data_prefix: a TTT1
+         * guest's "Pjack-TTT1", a DR character's "DevilJin-DR"), read from its sound pack's path
+         * (<root>/<prefix>-sfx.jus), the one by-ID answer it gives; without it "<Key>-TTT1". */
+        char prefix[600], sfx[700];
+        snprintf(prefix, sizeof prefix, "%s/%s-TTT1", root, name);
+        size_t len;
+        if (tekken3_guest_sfx_pack_path && tekken3_guest_sfx_pack_path(id, sfx, sizeof sfx) &&
+            (len = strlen(sfx)) > 8 && !strcmp(sfx + len - 8, "-sfx.jus") && len - 8 < sizeof prefix)
+            snprintf(prefix, sizeof prefix, "%.*s", (int)(len - 8), sfx);
+        snprintf(model, size, "%s-arcade-P%d.3dm", prefix, n);
+        snprintf(tim, size, "%s-arcade-P%d.tim", prefix, n);
+        snprintf(idle, size, "%s-idle.poses", prefix);
         return 1;
     }
     if (id >= TMST_NATIVES) return 0;
@@ -929,6 +1008,15 @@ static int row_files(const Panel *q, char *model, char *tim, char *idle, size_t 
     if (r->kind == TMST_ROW_T3)                  /* the Tekken 3 costume's TTT1 model */
         v = r->costume >= 2 ? (id == MOKUJIN_ID ? -1 : 4) : id == ANNA_ID || id == MOKUJIN_ID ? (int)r->costume : (int)r->costume + 2;
     if (v < 0) return 0;
+    /* L5: Gun Jack's T3 P3 (Tekken 3's Jack-2, his PS1 model: no P5 of his) shows TTT1's Jack-2
+     * (the guest's P1, the same look) in Gun Jack's idle (the user's request, 2026-12-13). */
+    if (id == GUNJACK_ID && r->kind == TMST_ROW_T3 && r->costume >= 2 && tekken3_ttt1_native_variant_file &&
+        !tekken3_ttt1_native_variant_file(id, 4)) {
+        snprintf(model, size, "%s/Jack2-TTT1-arcade-P1.3dm", root);
+        snprintf(tim, size, "%s/Jack2-TTT1-arcade-P1.tim", root);
+        snprintf(idle, size, "%s/%s-TTT1-idle.poses", root, idle_name(id));
+        return 1;
+    }
     snprintf(model, size, "%s/%s-Native-TTT1-arcade-P%d.3dm", root, native_name[id], v + 1);
     snprintf(tim, size, "%s/%s-Native-TTT1-arcade-P%d.tim", root, native_name[id], v + 1);
     snprintf(idle, size, "%s/%s-TTT1-idle.poses", root, idle_name(id));
@@ -1167,10 +1255,11 @@ static void tick(void) {
     if (!psx_mod_game_started()) return;
     unsigned screen = psx_mod_read_word(SCREEN);
     if (screen == MENU) { memset(chosen, 0, sizeof chosen); close_panels(); cpu_dress.valid = 0; }   /* a new session */
+    if (screen == MENU || screen == VS_SCREEN) fill_valid[0] = fill_valid[1] = 0;   /* a new team: a new draw */
     static unsigned last_screen;
     if (screen == LOADING && last_screen != LOADING) fight_draw = (unsigned)rand() ^ frame * 2654435761u;
     last_screen = screen;
-    if (screen == LOADING) { cpu_apply(); keep_costumes(); }
+    if (screen == LOADING) { fill_draw(); cpu_apply(); keep_costumes(); }
     wear_tick();
     preview_tick();
     int open = panel[0].open || panel[1].open;

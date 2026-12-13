@@ -101,10 +101,24 @@ int tmst_skin_rows(const TmstSkinFacts *f, TmstSkinRow *rows, int max) {
     int t3 = 0, ttt = 0;
     for (int i = 0; i < 5; i++) {
         int k = order[i];
+        /* L5: a stock fighter without a Start model (Gun Jack, King: no P5) keeps Tekken 3's
+         * third costume on its PS1 model (Gun Jack's Jack-2), once unlocked: T3 P3 on Start
+         * (triangle where Start keeps its own job), the model hook's T3 rule. */
+        if (k == 4 && order == stock && !(f->variants & 16) && f->third_unlocked && n < max) {
+            n = add(rows, n, max, TMST_ROW_T3, 3, f->start_busy ? TRIANGLE : START, 2, -1);
+            rows[n - 1].t3 = ++t3;
+            continue;
+        }
         if (!has[k] || n >= max) continue;
         rows[n] = v[k];
         if (i < t3_count) rows[n].t3 = ++t3; else rows[n].shown = ++ttt;
         n++;
+    }
+    /* L5: the random cell's model (Xiaoyu's green P8) after TTT1's own. */
+    if (f->variants >> TMST_RANDOM_CELL & 1) {
+        int was = n;
+        n = add(rows, n, max, TMST_ROW_TTT, 8, SQUARE, 0, TMST_RANDOM_CELL);
+        if (n > was) rows[was].shown = ++ttt;
     }
     return add_extras(f, rows, add_legacies(f, rows, n, max), max);
 }
@@ -117,4 +131,17 @@ void tmst_skin_row_label(const TmstSkinRow *r, char *out, unsigned size) {
     else if (r->t3) snprintf(out, size, "T3 P%d", r->t3);
     else if (r->plain) snprintf(out, size, "P%d", r->number);
     else snprintf(out, size, "%s P%d", r->kind == TMST_ROW_T3 ? "T3" : "TTT", r->shown);
+}
+
+int tmst_skin_fill_pick(int own, int extras, int legacies, unsigned draw, int *index) {
+    if (own < 1) own = 1;
+    if (extras < 0) extras = 0;
+    if (legacies < 0) legacies = 0;
+    unsigned k = draw % (unsigned)(own + extras + legacies);
+    if (index) *index = -1;
+    if (k < (unsigned)own) return -1;
+    k -= (unsigned)own;
+    if (k < (unsigned)extras) { if (index) *index = (int)k; return TMST_ROW_EXTRA; }
+    if (index) *index = (int)(k - (unsigned)extras);
+    return TMST_ROW_LEGACY;
 }

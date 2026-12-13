@@ -122,6 +122,34 @@ class SkinRowsTest(unittest.TestCase):
     def test_out_of_roster(self):
         self.assertEqual(self.rows(22), [])
 
+    def test_no_start_model_keeps_the_third(self):
+        # L5: Gun Jack (no P5): Tekken 3's third costume (Jack-2) on its PS1 model, T3 P3 on Start
+        self.assertEqual(self.rows(16, third=1, rp=1, variants=0x0f),
+                         [('T3 P1', TRIANGLE, '0', '2'), ('T3 P2', CIRCLE, '1', '3'), ('T3 P3', START, '2', '-1'),
+                          ('TTT P1', SQUARE, '0', '0'), ('TTT P2', CROSS, '1', '1')])
+        self.assertEqual(self.rows(16, third=1, rp=1, variants=0x0f, busy=1)[2], ('T3 P3', TRIANGLE, '2', '-1'))
+        # locked: none
+        self.assertEqual([r[0] for r in self.rows(16, rp=1, variants=0x0f)], ['T3 P1', 'T3 P2', 'TTT P1', 'TTT P2'])
+
+    def test_random_cell_row(self):
+        # L5: Xiaoyu's green P8 (the random cell's variant 7): TTT P3 on square, after TTT1's own
+        rows = self.rows(7, third=1, rp=1, variants=0x9f)
+        self.assertEqual([r[0] for r in rows], ['T3 P1', 'T3 P2', 'T3 P3', 'TTT P1', 'TTT P2', 'TTT P3'])
+        self.assertEqual(rows[-1], ('TTT P3', SQUARE, '0', '7'))
+
+    def fill(self, own, extras, legacies, draws):
+        out = subprocess.run([str(self.exe), 'fill', str(own), str(extras), str(legacies), str(draws)],
+                             check=True, capture_output=True, text=True).stdout.splitlines()
+        return [tuple(line.split()) for line in out]
+
+    def test_random_fill_pool(self):
+        # Team Battle's Random fill: the Expanded's entries, then the skins, then the LEGACY costumes, each once
+        self.assertEqual(self.fill(3, 2, 1, 6), [('OWN', '-1')] * 3 + [('EXTRA', '0'), ('EXTRA', '1'), ('LEGACY', '0')])
+        # nothing of ours: always the Expanded's draw; its entries at least one
+        self.assertEqual(set(self.fill(1, 0, 0, 5)), {('OWN', '-1')})
+        self.assertEqual(self.fill(0, 1, 2, 3), [('OWN', '-1'), ('EXTRA', '0'), ('LEGACY', '0')])
+        self.assertEqual(self.fill(1, 0, 2, 3), [('OWN', '-1'), ('LEGACY', '0'), ('LEGACY', '1')])
+
 
 EXPANDED = ADDON.parents[1]
 TTT1 = EXPANDED / 'build-release/mods/ttt1'

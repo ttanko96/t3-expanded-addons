@@ -38,6 +38,13 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
-    fprintf(stderr, "usage: rows id guest third rp variants guest_files start_busy\n");
+    if (argc == 6 && !strcmp(argv[1], "fill")) {    /* fill <own> <extras> <legacies> <draws>: each draw 0..draws-1 */
+        for (unsigned d = 0; d < (unsigned)atoi(argv[5]); d++) {
+            int index, kind = tmst_skin_fill_pick(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), d, &index);
+            printf("%s %d\n", kind == TMST_ROW_EXTRA ? "EXTRA" : kind == TMST_ROW_LEGACY ? "LEGACY" : "OWN", index);
+        }
+        return 0;
+    }
+    fprintf(stderr, "usage: rows id guest third rp variants guest_files start_busy | fill own extras legacies draws\n");
     return 2;
 }

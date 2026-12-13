@@ -66,7 +66,7 @@ typedef struct {
     int guest;            /* a TTT1 guest (ID 23 ..) */
     int third_unlocked;   /* its bit in 0x80097EF4 (a native) */
     int rp_model;         /* tekken3_ttt1_native_rp_model: R1 is its third */
-    unsigned variants;    /* a native: bit v, its TTT1 model v imported */
+    unsigned variants;    /* a native: bit v, its TTT1 model v imported (0..4, TMST_RANDOM_CELL) */
     unsigned char same[5]; /* a native: 1 + the earlier variant whose model and textures variant v's are, 0
                             * none (Mokujin's RK and Start: his LK and RP); left out where that one is shown */
     unsigned guest_files; /* a guest: bit c, its costume c's files */
@@ -80,11 +80,21 @@ typedef struct {
 } TmstSkinFacts;
 
 enum { TMST_MOKUJIN = 15, TMST_GON = 17, TMST_ANNA = 18, TMST_DRB = 19, TMST_NATIVES = 21 };
+/* L5: TTT1's variant 7, the cabinet's random cell's model (Xiaoyu's P8, the green one; the
+ * Expanded's F37): no button gives it, so its row is a TTT row on square (the punch costume,
+ * the variant's) whose model the core's model hook hands over; number 8 (its file's P8). */
+enum { TMST_RANDOM_CELL = 7 };
 
 /* The rows of a fighter, up to `max`; returns how many. */
 int tmst_skin_rows(const TmstSkinFacts *f, TmstSkinRow *rows, int max);
 /* "TTT P4", "P1", "LEGACY 1", "EXTRA 2". */
 void tmst_skin_row_label(const TmstSkinRow *r, char *out, unsigned size);
+/* Team Battle's Random fill (Start on the team grid; the user's request, 2026-12-13): a
+ * place's costume among `own` entries of the Expanded's own draw (at least one), then the
+ * fighter's `extras` skins, then its `legacies` LEGACY costumes, each entry the same
+ * chance. Returns TMST_ROW_EXTRA or TMST_ROW_LEGACY with *index (0..) the one drawn, or
+ * -1: the Expanded's own draw. */
+int tmst_skin_fill_pick(int own, int extras, int legacies, unsigned draw, int *index);
 
 #ifdef __cplusplus
 }

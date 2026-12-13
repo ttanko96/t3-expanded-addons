@@ -68,6 +68,8 @@ TmstCostume tmst_costume_native_cat(int cat, int number, const char *who, TmstHa
         return t3(1, who, third_unlocked);
     }
     if (cat != TMST_CAT_TTT) return t3(number, who, third_unlocked);
+    /* L5: the Skin Selector's random cell row (TTT number 8, Xiaoyu's green P8): its model too. */
+    if (number == 8 && has_v(has, ctx, 7)) { TmstCostume c = {7, 0, 0, -1}; return c; }
     int v = number >= 1 && number <= 5 ? number - 1 : LP;
     if (!strcmp(who, "tiger") || !strcmp(who, "panda")) {
         TmstCostume c = tmst_costume_native(v, who, has, ctx, third_unlocked);
