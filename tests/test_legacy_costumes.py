@@ -458,6 +458,7 @@ class Jack2Test(unittest.TestCase):
             self.assertTrue((T.decode(f['tim'], tiles[k]) == T.decode(old, tiles[k])).all(), k)
 
 
+@unittest.skipIf(np is None, 'numpy / Pillow absent')
 class MichelleTest(unittest.TestCase):
     def setUp(self):
         self.ttt1 = L.find_ttt1(ADDON.parents[1])
