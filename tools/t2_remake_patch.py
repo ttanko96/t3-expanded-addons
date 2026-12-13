@@ -177,6 +177,15 @@ def patch_files() -> list[Path]:
     return sorted(PATCHES.glob('*.t2p'))
 
 
+def listed_patches() -> list[Path]:
+    """The patches of the list's pictures (<picture stem>.t2p): what the setup
+    opens. One of no picture of the list, an older add-on's left behind when
+    it was not deleted (its *-panorama.t2p), is not opened (local #7);
+    check() still names such a file in the repository."""
+    want = wanted()
+    return [f for f in patch_files() if f.stem + '.png' in want]
+
+
 def apply(disc: Path, out: Path, say=print) -> list[str]:
     """The pictures into out/pictures (names relative to out). A picture
     already there with the patch's pixels stays; one that does not open
@@ -188,7 +197,7 @@ def apply(disc: Path, out: Path, say=print) -> list[str]:
     names, keys = [], {}
     with open_disc(disc) as d:
         src = classic.Source(d)
-        for path in patch_files():
+        for path in listed_patches():
             data = path.read_bytes()
             try:
                 p = header(data)

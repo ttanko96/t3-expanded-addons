@@ -2,6 +2,7 @@
 without a disc or the user's pictures: made-up pictures and keys."""
 import hashlib, io, sys, tempfile, unittest, zlib
 from pathlib import Path
+from unittest import mock
 
 ADDON = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ADDON / 'tools'))
@@ -95,6 +96,16 @@ class Patch(unittest.TestCase):
             f.write_bytes(tp.encode(picture(), 17, 'beach.png', [KEY_A]))
             self.assertEqual(tp.check([f]), [])
             self.assertTrue(any('akihabara.png: no patch' in e for e in tp.check([f], complete=True)))
+
+    def test_an_unlisted_patch_is_not_opened(self):
+        # local #7: an older add-on's patch left behind is not the setup's
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name, stage in (('beach.png', 17), ('akihabara-panorama.png', 0)):
+                (folder / (Path(name).stem + '.t2p')).write_bytes(tp.encode(picture(), stage, name, [KEY_A]))
+            with mock.patch.object(tp, 'PATCHES', folder):
+                self.assertEqual([f.name for f in tp.patch_files()], ['akihabara-panorama.t2p', 'beach.t2p'])
+                self.assertEqual([f.name for f in tp.listed_patches()], ['beach.t2p'])
 
     def test_the_patches_in_git(self):
         files = tp.patch_files()

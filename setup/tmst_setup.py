@@ -475,7 +475,7 @@ def tekken2_remake_pictures() -> None:
         log('Tekken 2 Remake pictures: no Tekken 2 disc, skipped')
         return
     patches = hashlib.sha256()
-    for f in patch.patch_files():
+    for f in patch.listed_patches():           # not an older add-on's left behind (local #7)
         patches.update(f.name.encode('utf-8') + f.read_bytes())
     want = {'version': patch.VERSION, 'patches': patches.hexdigest()[:16],
             'disc': {'path': str(disc), **file_stamp(disc)}}
@@ -483,7 +483,7 @@ def tekken2_remake_pictures() -> None:
     out = ROOT / stages.OUT
     if have.get('stamp') == want and all((out / n).is_file() for n in have.get('files', [])):
         return
-    t0, total = time.monotonic(), len(patch.patch_files())
+    t0, total = time.monotonic(), len(patch.listed_patches())
     log(f'Tekken 2 Remake backgrounds: opening {total} with your Tekken 2 disc')
     try:
         with details_only():
