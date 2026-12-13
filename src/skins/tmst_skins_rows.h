@@ -58,12 +58,14 @@ typedef struct {
     int plain;            /* a native without TTT1 models: "P1" */
     int t3;               /* a stock fighter's Tekken 3 costume on its TTT1 model: "T3 P<t3>", else 0 */
     int shown;            /* the number in its name ("TTT P<shown>") */
+    int dr;               /* a DR character's costume: "T5DR P<shown>" (the user's request, 2026-12-13) */
 } TmstSkinRow;
 
 /* What a fighter has, read from the game and the Expanded. */
 typedef struct {
     unsigned id;          /* the game's character ID */
     int guest;            /* a TTT1 guest (ID 23 ..) */
+    int dr;               /* ... a DR character (Devil Jin: Tekken 5 DR's), its costumes T5DR P1 .. */
     int third_unlocked;   /* its bit in 0x80097EF4 (a native) */
     int rp_model;         /* tekken3_ttt1_native_rp_model: R1 is its third */
     unsigned variants;    /* a native: bit v, its TTT1 model v imported (0..4, TMST_RANDOM_CELL) */
@@ -87,7 +89,7 @@ enum { TMST_RANDOM_CELL = 7 };
 
 /* The rows of a fighter, up to `max`; returns how many. */
 int tmst_skin_rows(const TmstSkinFacts *f, TmstSkinRow *rows, int max);
-/* "TTT P4", "P1", "LEGACY 1", "EXTRA 2". */
+/* "TTT P4", "P1", "LEGACY 1", "EXTRA 2", "T5DR P1". */
 void tmst_skin_row_label(const TmstSkinRow *r, char *out, unsigned size);
 /* Team Battle's Random fill (Start on the team grid; the user's request, 2026-12-13): a
  * place's costume among `own` entries of the Expanded's own draw (at least one), then the
@@ -95,6 +97,10 @@ void tmst_skin_row_label(const TmstSkinRow *r, char *out, unsigned size);
  * chance. Returns TMST_ROW_EXTRA or TMST_ROW_LEGACY with *index (0..) the one drawn, or
  * -1: the Expanded's own draw. */
 int tmst_skin_fill_pick(int own, int extras, int legacies, unsigned draw, int *index);
+/* CPU COSTUME = RANDOM (the user's request, 2026-12-13): one of a fighter's rows, each the
+ * same chance, another add-on's cards left out (only the player's gallery takes them).
+ * Returns its index in rows, -1 none. */
+int tmst_skin_random_row(const TmstSkinRow *rows, int n, unsigned draw);
 
 #ifdef __cplusplus
 }

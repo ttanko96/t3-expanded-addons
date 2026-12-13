@@ -81,6 +81,14 @@ int tmst_skins_choice(unsigned slot, unsigned id, int *cat, int *number);
 /* ... and a fighter's skins (the Expanded's, those its OpenGL renderer loaded:
  * T3_SKIN_*), up to max, with the game costume each is drawn over; 0 off. */
 int tmst_skins_extras(unsigned id, int *skins, unsigned *costumes, int max);
+/* ... and CPU COSTUME's RANDOM (the user's request, 2026-12-13: the Skin Selector brings it):
+ * nonzero while GAME OPTION's CPU COSTUME row is set to it (the CPU draws its costume among
+ * all of its fighter's rows). */
+int tmst_skins_cpu_random(void);
+/* ... and the costume RANDOM draws for fighter id (`draw` the caller's: the same draw, the
+ * same row): the game's costume, its TTT1 model (-1 none), its skin (-1 none), *ps1 the PS1
+ * model; 1 drawn, 0 none. */
+int tmst_skins_random_costume(unsigned id, unsigned draw, unsigned *costume, int *variant, int *skin, int *ps1);
 /* Tournament Mode, for the Skin Selector: the skin (T3_SKIN_*) its opponent
  * `id` wears in the match on (the player's EXTRA), -1 none. */
 int tmst_tournament_skin(unsigned id);

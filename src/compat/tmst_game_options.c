@@ -99,8 +99,18 @@ int tmst_tekken2_options_add(const char *name, const char *const *labels, unsign
                              unsigned value, unsigned default_value, unsigned modes) __attribute__((weak));
 int tmst_tekken2_options_value(int row, int v) __attribute__((weak));
 
+/* src/skins/tmst_skins.c: the CPU COSTUME row with RANDOM (-2: not that row, or the Skin
+ * Selector off), and the value the Expanded reads of it (RANDOM as TEKKEN TAG TOURNAMENT). */
+int tmst_skins_options_add(const char *name, const char *const *labels, unsigned count,
+                           unsigned value, unsigned default_value, unsigned modes) __attribute__((weak));
+int tmst_skins_options_value(int row, int v) __attribute__((weak));
+
 int __wrap_tekken3_game_options_add(const char *name, const char *const *labels, unsigned count,
                                     unsigned value, unsigned default_value, unsigned modes) {
+    if (tmst_skins_options_add) {
+        int row = tmst_skins_options_add(name, labels, count, value, default_value, modes);
+        if (row != -2) return row;
+    }
     if (tmst_tekken2_options_add) {
         int row = tmst_tekken2_options_add(name, labels, count, value, default_value, modes);
         if (row != -2) return row;
@@ -109,6 +119,7 @@ int __wrap_tekken3_game_options_add(const char *name, const char *const *labels,
 }
 int __wrap_tekken3_game_options_value(int row) {
     int v = tmst_game_options_value(row);
+    if (tmst_skins_options_value) v = tmst_skins_options_value(row, v);
     return tmst_tekken2_options_value ? tmst_tekken2_options_value(row, v) : v;
 }
 
@@ -204,6 +215,11 @@ uint32_t __wrap_tekken3_game_options_arrows(uint32_t base, uint32_t bytes, uint3
     return base & 0xffffff;
 }
 #else
+int tmst_game_options_add(const char *name, const char *const *labels, unsigned count,
+                          unsigned value, unsigned default_value, unsigned modes) {
+    (void)name; (void)labels; (void)count; (void)value; (void)default_value; (void)modes;
+    return -1;
+}
 int tmst_game_options_find(const char *name) { (void)name; return -1; }
 int tmst_game_options_value(int row) { (void)row; return -1; }
 #endif

@@ -2,13 +2,14 @@
  * docs/handoffs/skin_selector_prompt.md, handoff_skin_selector.md).
  *
  * Switched on (the Mods tab, TMST group), a fighter is picked on the grids
- * with cross only: cross opens a panel of the fighter's rows (T3 P1..P3,
+ * through its panel: cross (square, triangle and circle too; the user's request,
+ * 2026-12-13) opens a panel of the fighter's rows (T3 P1..P3,
  * TTT P1..P5, a guest's P1..P3; tmst_skins_rows.h), left / right / up / down
  * turn it, cross takes the row, circle goes back to the grid. The row's
  * button then goes to the game for a few polls as the player's press (the
  * Expanded's MOVESET card opens on it as on any pick), and a T3 row keeps
  * the PS1 model through the core's model hook (src/core/tmst_costume.c).
- * The other picking keys (square, triangle, circle, R1; Start but where it
+ * The other picking keys (R1; Start but where it
  * has its own job: Team Battle's random team, Tekken Ball) do nothing on the
  * grid, and the Expanded's outfit gallery (L1, the keyboard's [ ] ; ') does
  * not open. Devil Jin (both punches) is no pick then (the user's decision:
@@ -44,12 +45,15 @@ extern unsigned tekken3_ttt1_grid_character(unsigned cell) __attribute__((weak))
 extern int tekken3_ttt1_native_variant_file(unsigned id, unsigned v) __attribute__((weak));
 extern int tekken3_ttt1_native_rp_model(unsigned id) __attribute__((weak));
 extern int tekken3_guest_character(unsigned id) __attribute__((weak));
+extern int tekken3_dr_character(unsigned id) __attribute__((weak));
 extern unsigned tekken3_guest_costume_files(unsigned id) __attribute__((weak));
 extern int tekken3_native_moves_available(unsigned id) __attribute__((weak));
 extern int tekken3_stage_select_open(void) __attribute__((weak));
 extern const char *tekken3_ttt1_asset_root(void) __attribute__((weak));
 extern const char *tekken3_guest_key(unsigned id) __attribute__((weak));
 extern int tekken3_guest_sfx_pack_path(unsigned id, char *out, size_t size) __attribute__((weak));
+int tmst_game_options_add(const char *name, const char *const *labels, unsigned count, unsigned value,
+                          unsigned default_value, unsigned modes);   /* src/compat/tmst_game_options.c */
 
 enum { SCREEN = 0x800ae204, PHASE = 0x800ae224, MODE = 0x800afa88, MENU = 4, SELECT_SCREEN = 9, VS_SCREEN = 10,
        TEAM_BATTLE = 2, PRACTICE = 5, TEKKEN_BALL = 7, TEKKEN_FORCE = 8, ABSENT = 22, CHOOSING = 1, CHOOSING_CPU = 3,
@@ -301,6 +305,7 @@ static void facts(unsigned id, TmstSkinFacts *f) {
     memset(f, 0, sizeof *f);
     f->id = id;
     f->guest = is_guest(id);
+    f->dr = f->guest && tekken3_dr_character && tekken3_dr_character(id) >= 0;
     f->start_busy = start_busy();
     if (f->guest) {
         f->guest_files = tekken3_guest_costume_files ? tekken3_guest_costume_files(id) : 1u;
@@ -451,10 +456,12 @@ static uint16_t input(int player, uint16_t buttons) {
         return (uint16_t)(buttons | B_L1);
     }
     if ((tekken3_stage_select_open && tekken3_stage_select_open()) || confirmed(slot)) return (uint16_t)(buttons | B_L1);
-    /* Only cross picks. Start with Select held leaves the mode: the game's. */
+    /* Cross, square, triangle and circle open the panel (the user's request, 2026-12-13: not
+     * Start); none of them picks on the grid itself. Start with Select held leaves the mode:
+     * the game's. */
     uint16_t refused = B_SQUARE | B_TRIANGLE | B_CIRCLE | B_R1 | B_L1;
     if (!start_busy() && (buttons & B_SELECT)) refused |= B_START;
-    if (edges & B_CROSS) {
+    if (edges & (B_CROSS | B_SQUARE | B_TRIANGLE | B_CIRCLE)) {
         unsigned id = cursor_character(slot);
         /* A tournament's greyed fighter is no pick: the panel stays shut, cross too. */
         if (tourney > 0 && !tmst_tournament_allowed(id)) return (uint16_t)(buttons | refused | B_CROSS);
@@ -489,33 +496,111 @@ static int human(unsigned slot) {
  * TEKKEN 3 the Expanded's (the costume's model). Written on each fight's
  * loading screen (0x800ADD98 + 2 * player, where the loading screen and the
  * actor read it). Tournament Mode dresses its own opponents. */
-static struct { int valid; unsigned slot, id, costume; int variant, skin; } cpu_dress;
+static struct { int valid; unsigned slot, id, costume; int variant, skin, ps1; } cpu_dress;
 static unsigned fight_draw;            /* drawn at each fight's loading screen: the CPU's EXTRA */
+static unsigned match_draw;            /* drawn on the VS grid: a Team Battle's CPU members (RANDOM) */
 /* CPU COSTUME (src/tekken3_native_moves.c cpu_costume_setting): its row
  * once GAME OPTION has added it, before that the Expanded's file beside the
  * memory card (ttt1-cpu-costume.txt: "tekken3", else TEKKEN TAG TOURNAMENT,
  * the default), TEKKEN3_CPU_COSTUME over both. Without TTT1 models there is
  * no row and no TTT model to draw. */
+/* A file beside the memory card (where the Expanded keeps ttt1-cpu-costume.txt); 0 none. */
+static int beside_card(const char *name, char *path, size_t size) {
+    const char *card = NULL;
+    if (memcard_debug_info(0, &card, NULL, NULL, NULL) || !card || !*card) return 0;
+    const char *slash = strrchr(card, '/'), *back = strrchr(card, '\\');
+    if (back && (!slash || back > slash)) slash = back;
+    snprintf(path, size, "%.*s/%s", slash ? (int)(slash - card) : 1, slash ? card : ".", name);
+    return 1;
+}
 static int cpu_costume_ttt(void) {
     const char *e = getenv("TEKKEN3_CPU_COSTUME");
     if (e && *e) return strcmp(e, "tekken3") != 0;
     static int row = -1;
     if (row < 0) row = tmst_game_options_find("CPU COSTUME");
-    if (row >= 0) return tmst_game_options_value(row) == 1;
-    const char *card = NULL;
-    if (memcard_debug_info(0, &card, NULL, NULL, NULL) || !card || !*card) return 1;
-    const char *slash = strrchr(card, '/'), *back = strrchr(card, '\\');
-    if (back && (!slash || back > slash)) slash = back;
+    if (row >= 0) return tmst_game_options_value(row) != 0;          /* TEKKEN TAG TOURNAMENT, RANDOM */
     char path[4200], word[32] = "";
-    snprintf(path, sizeof path, "%.*s/ttt1-cpu-costume.txt", slash ? (int)(slash - card) : 1, slash ? card : ".");
+    if (!beside_card("ttt1-cpu-costume.txt", path, sizeof path)) return 1;
     FILE *f = fopen(path, "rb");
     if (f) { if (fscanf(f, "%31s", word) != 1) word[0] = 0; fclose(f); }
     return strcmp(word, "tekken3") != 0;
+}
+
+/* ---- CPU COSTUME's RANDOM (the user's request, 2026-12-13): the Skin Selector on, the
+ * Expanded's CPU COSTUME row (src/tekken3_native_moves.c costume_options_row: TEKKEN 3,
+ * TEKKEN TAG TOURNAMENT) gets a third value, RANDOM: the CPU draws its costume among all of
+ * its fighter's rows (cpu_apply). The Expanded reads RANDOM as TEKKEN TAG TOURNAMENT (its
+ * own draws, under ours) and keeps that in its file; RANDOM is kept in our own,
+ * tmst-cpu-costume.txt beside the memory card ("random", else "off"). Off, the row is the
+ * Expanded's. ---- */
+enum { CPU_RANDOM = 2 };
+static int random_row = -1, random_saved = -1;
+static int random_file(void) {
+    char path[4200], word[32] = "";
+    if (!beside_card("tmst-cpu-costume.txt", path, sizeof path)) return 0;
+    FILE *f = fopen(path, "rb");
+    if (f) { if (fscanf(f, "%31s", word) != 1) word[0] = 0; fclose(f); }
+    return !strcmp(word, "random");
+}
+int tmst_skins_options_add(const char *name, const char *const *labels, unsigned count, unsigned value,
+                           unsigned default_value, unsigned modes) {
+    if (!on || !name || strcmp(name, "CPU COSTUME") || count != 2 || !labels) return -2;
+    const char *three[3] = {labels[0], labels[1], "RANDOM"};
+    random_saved = random_file();
+    random_row = tmst_game_options_add(name, three, 3, random_saved ? (unsigned)CPU_RANDOM : value, default_value, modes);
+    if (random_row >= 0) tmst_log("skins: CPU COSTUME has RANDOM (%s)", random_saved ? "set" : "not set");
+    return random_row;
+}
+int tmst_skins_options_value(int row, int v) { return row >= 0 && row == random_row && v == CPU_RANDOM ? 1 : v; }
+int tmst_skins_cpu_random(void) {
+    return on && random_row >= 0 && tmst_game_options_value(random_row) == CPU_RANDOM && !getenv("TEKKEN3_CPU_COSTUME");
+}
+/* Kept as the player leaves it (each frame on the options screen: a change written once). */
+static void random_keep(void) {
+    if (random_row < 0) return;
+    int now = tmst_game_options_value(random_row) == CPU_RANDOM;
+    if (now == random_saved) return;
+    random_saved = now;
+    char path[4200];
+    FILE *f = beside_card("tmst-cpu-costume.txt", path, sizeof path) ? fopen(path, "wb") : NULL;
+    if (f) { fprintf(f, "%s\n", now ? "random" : "off"); fclose(f); }
+    tmst_log("skins: CPU COSTUME %s RANDOM (%s)", now ? "set to" : "no longer", f ? path : "not kept: no memory card path");
 }
 static unsigned row_costume(int cat, int number) {
     if (cat == TMST_ROW_TTT) return number == 5 ? 2 : number == 2 || number == 4 ? 1 : 0;
     if (cat == TMST_ROW_T3 && number >= 1 && number <= 3) return (unsigned)number - 1;
     return 0;
+}
+/* CPU COSTUME = RANDOM: fighter id's costume drawn among all of its rows (its panel's: T3,
+ * TTT, LEGACY, EXTRA; another add-on's cards left out), each the same chance, for `draw`.
+ * *ps1: the PS1 model (a T3 row without a TTT1 model of its own, an EXTRA's skin). Worked out
+ * once a fighter and draw (the rows read files). 1 drawn, 0 none (the Skin Selector off). */
+int tmst_skins_random_costume(unsigned id, unsigned draw, unsigned *costume, int *variant, int *skin, int *ps1) {
+    static unsigned last_id = 0xffffffffu, last_draw;
+    static int found, last_variant, last_skin, last_ps1;
+    static unsigned last_costume;
+    static char label[16];
+    if (!on || id >= IDS) return 0;
+    if (id != last_id || draw != last_draw) {
+        TmstSkinFacts f;
+        TmstSkinRow rows[TMST_SKIN_ROWS_MAX];
+        facts(id, &f);
+        f.start_busy = 0;                                      /* the rows' keys do not matter here */
+        int n = tmst_skin_rows(&f, rows, TMST_SKIN_ROWS_MAX), i = tmst_skin_random_row(rows, n, draw);
+        last_id = id; last_draw = draw; found = i >= 0;
+        if (found) {
+            const TmstSkinRow *r = &rows[i];
+            last_costume = r->costume; last_variant = r->variant;
+            last_skin = r->kind == TMST_ROW_EXTRA ? r->skin : -1;
+            last_ps1 = !f.guest && r->kind != TMST_ROW_LEGACY && (r->kind == TMST_ROW_EXTRA || r->variant < 0);
+            tmst_skin_row_label(r, label, sizeof label);
+            tmst_log("skins: RANDOM draws %s for fighter %u (row %d of %d: costume %u, model %d, skin %d)", label, id, i + 1, n,
+                     last_costume, last_variant, last_skin);
+        }
+    }
+    if (!found) return 0;
+    *costume = last_costume; *variant = last_variant; *skin = last_skin; *ps1 = last_ps1;
+    return 1;
 }
 static void cpu_apply(void) {
     unsigned m = mode();
@@ -525,6 +610,16 @@ static void cpu_apply(void) {
     if (h0 + h1 != 1) return;
     unsigned human = h0 ? 0 : 1, cpu = human ^ 1;
     unsigned hid = psx_mod_read_half(FIGHTERS + human * 2), cid = psx_mod_read_half(FIGHTERS + cpu * 2);
+    if (tmst_skins_cpu_random()) {
+        /* RANDOM: a fight's draw; a Team Battle member's for the match. Not the player's row. */
+        unsigned costume; int variant, skin, ps1;
+        unsigned draw = (m == TEAM_BATTLE ? match_draw : fight_draw) ^ cid * 40503u;
+        if (cid >= IDS || !tmst_skins_random_costume(cid, draw, &costume, &variant, &skin, &ps1)) return;
+        cpu_dress.valid = 1; cpu_dress.slot = cpu; cpu_dress.id = cid; cpu_dress.costume = costume;
+        cpu_dress.variant = variant; cpu_dress.skin = skin; cpu_dress.ps1 = ps1;
+        if (psx_mod_read_half(COSTUMES + cpu * 2) != costume) psx_mod_write_half(COSTUMES + cpu * 2, (uint16_t)costume);
+        return;
+    }
     int cat, number;
     if (cid >= IDS || !tmst_skins_choice(human, hid, &cat, &number)) return;
     unsigned costume = row_costume(cat, number);
@@ -557,7 +652,7 @@ static void cpu_apply(void) {
         if (cpu_costume_ttt() && tekken3_ttt1_native_variant_file && tekken3_ttt1_native_variant_file(cid, v)) variant = (int)v;
     } else return;
     cpu_dress.valid = 1; cpu_dress.slot = cpu; cpu_dress.id = cid; cpu_dress.costume = costume; cpu_dress.variant = variant;
-    cpu_dress.skin = skin;
+    cpu_dress.skin = skin; cpu_dress.ps1 = 0;
     static unsigned told = 0xffffffffu;
     unsigned now = cid << 16 | costume << 8 | (unsigned)(variant & 0xff) | (unsigned)(skin + 1) << 24;
     if (now != told) {
@@ -660,7 +755,7 @@ static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
     if (cpu_dress.valid && slot == cpu_dress.slot && id == cpu_dress.id) {
         if (kind == TMST_MODEL_CPU_GUEST)               /* a LEGACY: its own costume's files (5..7) */
             return cpu_dress.variant >= 5 ? cpu_dress.variant : (int)cpu_dress.costume;
-        if ((value & 3) == cpu_dress.costume && cpu_dress.skin >= 0) return -1;        /* a skin: the PS1 model */
+        if ((value & 3) == cpu_dress.costume && (cpu_dress.skin >= 0 || cpu_dress.ps1)) return -1;   /* a skin, a T3: the PS1 model */
         if ((value & 3) == cpu_dress.costume && cpu_dress.variant >= 0) return cpu_dress.variant;
         return TMST_MODEL_PASS;
     }
@@ -1258,8 +1353,10 @@ static void tick(void) {
     if (screen == MENU || screen == VS_SCREEN) fill_valid[0] = fill_valid[1] = 0;   /* a new team: a new draw */
     static unsigned last_screen;
     if (screen == LOADING && last_screen != LOADING) fight_draw = (unsigned)rand() ^ frame * 2654435761u;
+    if (screen == VS_SCREEN) match_draw = (unsigned)rand() ^ frame * 2246822519u;
     last_screen = screen;
     if (screen == LOADING) { fill_draw(); cpu_apply(); keep_costumes(); }
+    random_keep();
     wear_tick();
     preview_tick();
     int open = panel[0].open || panel[1].open;

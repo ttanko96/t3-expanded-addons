@@ -474,6 +474,20 @@ static int opponent_extras(const Fighter *f, int *skins, unsigned *costumes) {
 static TmstCostume opponent_costume_skin(const Fighter *f, int *skin) {
     unsigned id = f->id;
     if (skin) *skin = -1;
+    /* CPU COSTUME = RANDOM (the user's request, 2026-12-13), the Free Tournament alone: one of
+     * all of the opponent's rows, drawn for the match (this run's seed: another run, another
+     * draw); Panda and Tiger (fighters of their own here) as before. */
+    if (tm.tourney == TMST_TOURNEY_FREE && tmst_skins_cpu_random() && strcmp(f->key, "panda") && strcmp(f->key, "tiger")) {
+        static unsigned seed;
+        if (!seed) seed = ((unsigned)rand() * 2246822519u) ^ (unsigned)time(NULL) ^ 1u;
+        unsigned costume, draw = ((unsigned)(mt.match + 1) * 2654435761u) ^ (id * 40503u) ^ seed;
+        int variant, drawn_skin, ps1;
+        if (tmst_skins_random_costume(id, draw, &costume, &variant, &drawn_skin, &ps1)) {
+            TmstCostume c = {variant, costume, ps1, -1};
+            if (skin) *skin = drawn_skin;
+            return c;
+        }
+    }
     /* The Skin Selector on: the player's category (the panel's row), not the key. */
     int cat, number;
     if (tmst_skins_on() && tmst_skins_choice(0, mt.pick >> 2, &cat, &number)) {
@@ -1057,6 +1071,11 @@ static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
     if (!f || id < STOCK) return TMST_MODEL_PASS;
     TmstCostume legacy = opponent_costume(f);
     if (legacy.variant >= 5) { costume_told(f, "LEGACY costume", legacy.variant); return legacy.variant; }
+    /* RANDOM's (the Free Tournament): the costume drawn, not the player's key's. */
+    if (tm.tourney == TMST_TOURNEY_FREE && tmst_skins_cpu_random()) {
+        costume_told(f, "RANDOM costume", (int)legacy.costume);
+        return (int)legacy.costume;
+    }
     unsigned c = tmst_costume_guest(player_key(), value).costume;
     costume_told(f, "costume", (int)c);
     return (int)c;

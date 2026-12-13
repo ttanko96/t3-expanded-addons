@@ -137,6 +137,23 @@ class SkinRowsTest(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], ['T3 P1', 'T3 P2', 'T3 P3', 'TTT P1', 'TTT P2', 'TTT P3'])
         self.assertEqual(rows[-1], ('TTT P3', SQUARE, '0', '7'))
 
+    def test_dr_character_labels(self):
+        # Devil Jin (a DR character): his costumes T5DR P1.., not TTT P1..
+        out = subprocess.run([str(self.exe), 'rows', '41', '1', '0', '0', '0', '3', '0'], check=True, capture_output=True,
+                             text=True, env={**os.environ, 'TMST_DR': '1'}).stdout.splitlines()
+        self.assertEqual([line.rsplit(' ', 5)[0] for line in out], ['T5DR P1', 'T5DR P2'])
+
+    def test_cpu_random_pool(self):
+        # CPU COSTUME = RANDOM: every row once over as many draws (T3, TTT, LEGACY, EXTRA), no add-on card
+        args = [str(self.exe), 'rows', '9', '0', '1', '1', str(0x1f), '0', '0', '00000', '0:8000,-1:4000:3', 'L:5']
+        out = subprocess.run(args, check=True, capture_output=True, text=True,
+                             env={**os.environ, 'TMST_RANDOM': '8'}).stdout.splitlines()
+        self.assertEqual(out, ['T3 P1', 'T3 P2', 'T3 P3', 'TTT P1', 'TTT P2', 'LEGACY 1', 'EXTRA 1', 'T3 P1'])
+        # a fighter without rows: none
+        out = subprocess.run([str(self.exe), 'rows', '22', '0', '0', '0', '0', '0', '0'], check=True, capture_output=True,
+                             text=True, env={**os.environ, 'TMST_RANDOM': '1'}).stdout.split()
+        self.assertEqual(out, ['-'])
+
     def fill(self, own, extras, legacies, draws):
         out = subprocess.run([str(self.exe), 'fill', str(own), str(extras), str(legacies), str(draws)],
                              check=True, capture_output=True, text=True).stdout.splitlines()

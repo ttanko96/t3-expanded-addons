@@ -19,6 +19,7 @@ int main(int argc, char **argv) {
         f.id = (unsigned)atoi(argv[2]); f.guest = atoi(argv[3]); f.third_unlocked = atoi(argv[4]);
         f.rp_model = atoi(argv[5]); f.variants = (unsigned)strtoul(argv[6], NULL, 0);
         f.guest_files = (unsigned)strtoul(argv[7], NULL, 0); f.start_busy = atoi(argv[8]);
+        f.dr = getenv("TMST_DR") && *getenv("TMST_DR") == '1';    /* a DR character's */
         for (int v = 0; argc >= 10 && v < 5 && argv[9][v]; v++) f.same[v] = (unsigned char)(argv[9][v] - '0');
         for (const char *p = argc == 11 ? argv[10] : ""; *p && f.extras < TMST_SKIN_EXTRAS_MAX;) {
             int skin, card = -1; unsigned button, used = 0, more = 0;
@@ -31,7 +32,15 @@ int main(int argc, char **argv) {
         for (const char *p = legacy; p && *p && f.legacies < TMST_SKIN_LEGACY_MAX; p++) f.legacy_variant[f.legacies++] = *p - '0';
         TmstSkinRow rows[TMST_SKIN_ROWS_MAX];
         int n = tmst_skin_rows(&f, rows, TMST_SKIN_ROWS_MAX);
-        for (int i = 0; i < n; i++) {
+        /* TMST_RANDOM=<draws>: instead of the rows, RANDOM's row of each draw 0..draws-1 */
+        const char *draws = getenv("TMST_RANDOM");
+        for (unsigned d = 0; draws && d < (unsigned)atoi(draws); d++) {
+            int i = tmst_skin_random_row(rows, n, d);
+            char label[16] = "-";
+            if (i >= 0) tmst_skin_row_label(&rows[i], label, sizeof label);
+            printf("%s\n", label);
+        }
+        for (int i = 0; !draws && i < n; i++) {
             char label[16];
             tmst_skin_row_label(&rows[i], label, sizeof label);
             printf("%s %04X %u %d %d %d\n", label, rows[i].button, rows[i].costume, rows[i].variant, rows[i].skin, rows[i].card);

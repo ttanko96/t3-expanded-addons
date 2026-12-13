@@ -8,7 +8,7 @@ static int add(TmstSkinRow *rows, int n, int max, int kind, int number, uint16_t
     if (n >= max || !button) return n;
     TmstSkinRow *r = &rows[n];
     r->kind = kind; r->number = number; r->button = button; r->costume = costume; r->variant = variant; r->skin = -1; r->card = -1;
-    r->plain = 0; r->t3 = 0; r->shown = number;
+    r->plain = 0; r->t3 = 0; r->shown = number; r->dr = 0;
     return n + 1;
 }
 
@@ -56,7 +56,7 @@ int tmst_skin_rows(const TmstSkinFacts *f, TmstSkinRow *rows, int max) {
         n = add(rows, n, max, TMST_ROW_TTT, 1, SQUARE, 0, -1);
         if (f->guest_files & 2) n = add(rows, n, max, TMST_ROW_TTT, 2, CROSS, 1, -1);
         if (f->guest_files & 4) n = add(rows, n, max, TMST_ROW_TTT, 3, f->start_busy ? TRIANGLE : START, 2, -1);
-        for (int i = 0; i < n; i++) rows[i].shown = i + 1;
+        for (int i = 0; i < n; i++) { rows[i].shown = i + 1; rows[i].dr = f->dr; }
         /* LEGACY 1..n after them (P.Jack's, 2026-12-01), then the add-ons' cards (EXTRA). */
         return add_extras(f, rows, add_legacies(f, rows, n, max), max);
     }
@@ -130,7 +130,18 @@ void tmst_skin_row_label(const TmstSkinRow *r, char *out, unsigned size) {
     else if (r->kind == TMST_ROW_LEGACY) snprintf(out, size, "LEGACY %d", r->number);
     else if (r->t3) snprintf(out, size, "T3 P%d", r->t3);
     else if (r->plain) snprintf(out, size, "P%d", r->number);
+    else if (r->dr) snprintf(out, size, "T5DR P%d", r->shown);
     else snprintf(out, size, "%s P%d", r->kind == TMST_ROW_T3 ? "T3" : "TTT", r->shown);
+}
+
+int tmst_skin_random_row(const TmstSkinRow *rows, int n, unsigned draw) {
+    int count = 0;
+    for (int i = 0; rows && i < n; i++) count += !(rows[i].kind == TMST_ROW_EXTRA && rows[i].card >= 0);
+    if (!count) return -1;
+    int k = (int)(draw % (unsigned)count);
+    for (int i = 0; i < n; i++)
+        if (!(rows[i].kind == TMST_ROW_EXTRA && rows[i].card >= 0) && !k--) return i;
+    return -1;
 }
 
 int tmst_skin_fill_pick(int own, int extras, int legacies, unsigned draw, int *index) {
