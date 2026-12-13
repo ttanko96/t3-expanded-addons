@@ -21,13 +21,23 @@ enum {
 /* The Expanded's users of the upper VRAM half (found at link time, absent =
  * nothing taken): the stage engine (tekken3_arcade_stages.c), TTT Hitspark
  * and Unknown's wolf. Nonzero when the rectangle holds pixels of theirs now;
- * the stage engine's generation changes whenever it uploads. (The PS2 lasers
- * of Devil and Angel have no such query: API_GAPS.) */
+ * the stage engine's generation changes whenever it uploads. Expanded 1.6.0
+ * adds the arcade HUD, the cinematics' props, the PS2 lasers and weapons and
+ * the roster's own query (issue #37). */
 int tmst_compat_high_vram_taken(int x, int y, int w, int h);
 /* Only TTT Hitspark's and the wolf's cells: written again whenever their
  * effect plays (each frame, "unless already there"). */
 int tmst_compat_high_vram_effects(int x, int y, int w, int h);
 unsigned tmst_compat_high_vram_generation(void);
+/* Expanded 1.6.0 on (issue #37), 0 before: _arcade_hud, whether the arcade
+ * HUD is there; _hud_write, an upload into a place of the HUD's (the overlay
+ * refuses it while its picture holds the place); _selector_page, the
+ * roster's page on screen (0 Tekken 3, 1 Tag, 2 DR; -1 none or unknown). */
+int tmst_compat_arcade_hud(void);
+/* Expanded 1.6.0's roster answers for its own HD tiles (issue #37). */
+int tmst_compat_roster_query(void);
+int tmst_compat_hud_write(int x, int y, int w, int h);
+int tmst_compat_selector_page(void);
 /* The TTT1 roster's HD tiles and portraits (Expanded 1.5.0 on; no query for
  * them upstream: their fixed places, 0 on an older release). _area: the
  * rectangle overlaps one of their places (our small sheets keep off them);

@@ -60,7 +60,7 @@ static uint16_t kept[TMST_OVERLAY_MAX_W * TMST_OVERLAY_MAX_H];
  * frame): one rectangle per band (a split picture's two), held_n 0 when
  * none; held_vx.. the place they were uploaded for. See
  * __wrap_psx_mod_gpu_high_vram_upload. */
-static struct { int x, y, w, h; } held_r[2];
+static struct { int x, y, w, h; } held_r[4];
 static int held_n, held_vx, held_vy, held_pw, held_ph;
 static int own_upload;
 /* Every upload of ours into the upper half; TMST_OVERLAY_VRAM_LOG=1 logs
@@ -88,22 +88,35 @@ static void vram_up(const char *what, int x, int y, int w, int h, const uint16_t
  * A split picture's bands are held too (TMST_OVERLAY_ROOM_FOR_HD): on
  * 1.5.1 they lie clear of every tile (split_151 below) but in the big
  * portraits' copies, which the roster may write again from an earlier
- * screen (the Team Battle grid draws no big portrait: none lost). */
+ * screen (the Team Battle grid draws no big portrait: none lost).
+ * The Expanded 1.6.0's arcade HUD (issue #37) looks for its places clear of
+ * every user of the half but us, and writes its cells again whenever they
+ * differ: over a borrowed picture (Tournament Mode's canvas), each frame,
+ * the two flickered in turn. Its uploads into the picture's place are
+ * refused as the roster's are; on the screens that borrow, the picture
+ * covers what the HUD draws, and the HUD writes its cells again once the
+ * picture is gone (what the area held is given back as well). */
 int __real_psx_mod_gpu_high_vram_upload(int x, int y, int w, int h, const uint16_t *pixels);
 int __wrap_psx_mod_gpu_high_vram_upload(int x, int y, int w, int h, const uint16_t *pixels) {
-    if (!own_upload && held_n && tmst_compat_roster_hd_write(x, y, w, h))
-        for (int i = 0; i < held_n; i++)
+    if (!own_upload && held_n) {
+        int roster = tmst_compat_roster_hd_write(x, y, w, h), hud = !roster && tmst_compat_hud_write(x, y, w, h);
+        for (int i = 0; (roster || hud) && i < held_n; i++)
             if (x < held_r[i].x + held_r[i].w && held_r[i].x < x + w && y < held_r[i].y + held_r[i].h && held_r[i].y < y + h) {
-                static int said;
-                if (!said) { said = 1; tmst_log("overlay: the TTT1 roster's HD faces stay out of the picture's place (%d,%d %dx%d)", x, y, w, h); }
+                static int said[2];
+                if (!said[hud]) {
+                    said[hud] = 1;
+                    tmst_log("overlay: the %s stay out of the picture's place (%d,%d %dx%d)",
+                             hud ? "arcade HUD's cells" : "TTT1 roster's HD faces", x, y, w, h);
+                }
                 return 0;
             }
+    }
     return __real_psx_mod_gpu_high_vram_upload(x, y, w, h, pixels);
 }
 /* What the area held before our picture: one rectangle per band (bands
  * below), one after the other in `kept`; kept_w nonzero while any is kept. */
 static int kept_w, kept_n;
-static struct { int x, y, w, h; } kept_r[2];
+static struct { int x, y, w, h; } kept_r[4];
 static unsigned frame, linked_frame = ~0u, uploaded_frame;
 enum { MAX_CLIENTS = 6 };
 static TmstPrimsBuilder builders[MAX_CLIENTS];
@@ -203,28 +216,55 @@ static void give_back_due_now(void) {
  * Team Battle grid, the Jukebox's and Tournament Mode's, never shows) and
  * x 384..767 from y 884 (under the stock tiles' row); x 768..1023 there left
  * to the font's sheet. Each band within one page row. */
-typedef struct { int room_w, x0, y0, x1, y1, rows1; } SplitLayout;
-static const SplitLayout split_150 = {TMST_OVERLAY_ROOM_W, 384, 768, 256, 628, 140},
-                         split_151 = {TMST_OVERLAY_ROOM_W_151, 0, 768, 384, 884, 140};
-enum { SPLIT_ROWS_MAX = 140 };
+/* The Expanded 1.6.0 (issue #37) has the arcade HUD too, whose cells,
+ * sheets and background the selector draws: with the roster's tiles and
+ * portraits they leave no room on the selectors (measured: 12% of the half
+ * free, in pieces). The picture then goes where the roster's tiles of the
+ * pages not on screen are (tmst_compat_selector_page): on the Tekken 3 page
+ * the guests' row (x 0..1023, y 512..627), on the Tag and DR pages the
+ * stock fighters' (x 256..1023 from y 628, x 384..639 from y 768); narrowed
+ * to 256 and cut in strips of 116 rows, one page wide each. The roster's
+ * uploads there are refused while it holds them (the page cannot change
+ * under the panel's player; the other's change moves the picture, and the
+ * roster shows its 32 x 58 tiles meanwhile). */
+typedef struct { int room_w, n, tall, x[4], y[4], rows[4]; } SplitLayout;
+static const SplitLayout split_150 = {TMST_OVERLAY_ROOM_W, 2, 1, {384, 256}, {768, 628}, {TILE, 140}},
+                         split_151 = {TMST_OVERLAY_ROOM_W_151, 2, 1, {0, 384}, {768, 884}, {TILE, 140}},
+                         strips_t3 = {TMST_OVERLAY_ROOM_W_160, 4, 0, {0, 256, 512, 768}, {512, 512, 512, 512},
+                                      {116, 116, 116, 116}},
+                         strips_tag = {TMST_OVERLAY_ROOM_W_160, 4, 0, {256, 512, 768, 384}, {628, 628, 628, 768},
+                                       {116, 116, 116, 116}};
+static int layout_rows(const SplitLayout *l) { int n = 0; for (int i = 0; i < l->n; i++) n += l->rows[i]; return n; }
 static const SplitLayout *lay = &split_150;
 static int split;
-static int bands(int b[2][4]) {                 /* {x, y, row0, rows} each; returns how many */
+static int bands(int b[4][4]) {                 /* {x, y, row0, rows} each; returns how many */
     if (!split) { b[0][0] = vx; b[0][1] = vy; b[0][2] = 0; b[0][3] = ph; return 1; }
-    b[0][0] = lay->x0; b[0][1] = lay->y0; b[0][2] = 0; b[0][3] = ph < TILE ? ph : TILE;
-    b[1][0] = lay->x1; b[1][1] = lay->y1; b[1][2] = TILE; b[1][3] = ph - TILE;
-    return ph > TILE ? 2 : 1;
+    int n = 0;
+    for (int row0 = 0; n < lay->n && row0 < ph; n++) {
+        int r = ph - row0 < lay->rows[n] ? ph - row0 : lay->rows[n];
+        b[n][0] = lay->x[n]; b[n][1] = lay->y[n]; b[n][2] = row0; b[n][3] = r;
+        row0 += r;
+    }
+    return n;
+}
+/* Whether the picture shown (any) meets the rectangle. */
+static int picture_overlaps(int x, int y, int w, int h) {
+    if (!shown) return 0;
+    int b[4][4], n = bands(b);
+    for (int i = 0; i < n; i++)
+        if (x < b[i][0] + pw && b[i][0] < x + w && y < b[i][1] + b[i][3] && b[i][1] < y + h) return 1;
+    return 0;
 }
 /* Whether a split picture's bands meet the rectangle (0 for any other). */
 static int split_overlaps(int x, int y, int w, int h) {
     if (!split || !shown) return 0;
-    int b[2][4], n = bands(b);
+    int b[4][4], n = bands(b);
     for (int i = 0; i < n; i++)
         if (x < b[i][0] + pw && b[i][0] < x + w && y < b[i][1] + b[i][3] && b[i][1] < y + h) return 1;
     return 0;
 }
 static void keep(void) {
-    int b[2][4], n = bands(b);
+    int b[4][4], n = bands(b);
     uint16_t *at = kept;
     kept_w = 0; kept_n = 0;
     for (int i = 0; i < n; i++) {
@@ -235,7 +275,7 @@ static void keep(void) {
     kept_w = kept_n > 0;
 }
 static void upload_picture(void) {
-    int b[2][4], n = bands(b);
+    int b[4][4], n = bands(b);
     for (int i = 0; i < n; i++) vram_up("picture", b[i][0], b[i][1], pw, b[i][3], pixels + (size_t)b[i][2] * (size_t)pw);
 }
 
@@ -261,12 +301,14 @@ int tmst_overlay_show_scaled(const uint32_t *argb, int w, int h, int x, int y, i
         return 0;
     /* Room for the roster's HD faces: narrowed (each texel the average of
      * the source's under it, colours weighted by their alpha) and split. */
-    const SplitLayout *want_lay = tmst_compat_stock_hd() ? &split_151 : &split_150;
-    int want_split = (flags & TMST_OVERLAY_ROOM_FOR_HD) && h > TILE && h <= TILE + want_lay->rows1 &&
-                     tmst_compat_roster_hd_present();
+    const SplitLayout *want_lay = !tmst_compat_arcade_hud() ? (tmst_compat_stock_hd() ? &split_151 : &split_150) :
+                                  tmst_compat_selector_page() > 0 ? &strips_tag : &strips_t3;
     int rw = want_lay->room_w;
+    static uint32_t narrow[TMST_OVERLAY_ROOM_W * 512];
+    int want_split = (flags & TMST_OVERLAY_ROOM_FOR_HD) && (!want_lay->tall || h > TILE) &&
+                     h <= layout_rows(want_lay) && rw * h <= (int)(sizeof narrow / sizeof narrow[0]) &&
+                     tmst_compat_roster_hd_present();
     if (want_split && w > rw) {
-        static uint32_t narrow[TMST_OVERLAY_ROOM_W * (TILE + SPLIT_ROWS_MAX)];
         for (int col = 0; col < rw; col++) {
             int a0 = col * w * 256 / rw, a1 = (col + 1) * w * 256 / rw;  /* 1/256 texels */
             for (int row = 0; row < h; row++) {
@@ -293,7 +335,7 @@ int tmst_overlay_show_scaled(const uint32_t *argb, int w, int h, int x, int y, i
     split = want_split;
     if (split) {
         lay = want_lay;
-        vx = lay->x0; vy = lay->y0;
+        vx = lay->x[0]; vy = lay->y[0];
     } else if (flags & TMST_OVERLAY_BORROW) {
         int bx, by;
         borrow_place(w, h, &bx, &by);
@@ -321,8 +363,13 @@ int tmst_overlay_show(const uint32_t *argb, int w, int h, int x, int y) {
 }
 
 void tmst_overlay_move(int x, int y) { sx = x; sy = y; }
+/* Hidden, the place is no longer held: hidden altogether, the chain is not
+ * written again (write_chain), and the refusals went on (issue #37: the
+ * arcade HUD's loading background, refused, showed the roster's tiles the
+ * place was given back to). */
 void tmst_overlay_hide_picture(void) {
     yielded = 0;
+    held_n = 0;
     if (!shown) return;
     shown = 0;
     give_back_later();
@@ -349,7 +396,7 @@ void tmst_overlay_show_prims(void) { if (setup()) prims_shown = 1; }
 void tmst_overlay_backdrop(int on, uint32_t bgr) { backdrop_on = on; backdrop_bgr = bgr & 0xFFFFFFu; }
 static void sheet_give_back(void);
 void tmst_overlay_hide(void) {
-    shown = 0; prims_shown = 0; yielded = 0; give_back_later();
+    shown = 0; prims_shown = 0; yielded = 0; held_n = 0; give_back_later();
     atlas_back_due = sheet_back_due = 1;           /* (each gives back only what it holds) */
     dirty = 1;
 }
@@ -440,19 +487,32 @@ static void atlas_give_back(void) {
     if (atlas_x >= 0 && atlas_has_kept) vram_up("font back", atlas_x, atlas_y, ATLAS_W, ATLAS_H, atlas_kept);
     atlas_x = -1; atlas_has_kept = 0; atlas_dirty = 1;
 }
-static int atlas_fits(int x, int y) {
+/* roster: the TTT1 roster's HD tiles' fixed places allowed too (atlas_roster) */
+static int atlas_fits(int x, int y, int roster) {
     return (y - 512) / 256 == (y + ATLAS_H - 1 - 512) / 256 && !tmst_compat_high_vram_taken(x, y, ATLAS_W, ATLAS_H) &&
-           !tmst_compat_roster_hd_area(x, y, ATLAS_W, ATLAS_H) && !split_overlaps(x, y, ATLAS_W, ATLAS_H);
+           (roster || !tmst_compat_roster_hd_area(x, y, ATLAS_W, ATLAS_H)) && !split_overlaps(x, y, ATLAS_W, ATLAS_H);
 }
+/* Issue #37: a remake stage and the arcade HUD leave the font no other room
+ * in a fight (Photo Mode). There, with Expanded 1.6.0, the roster's own query
+ * (in tmst_compat_high_vram_taken) is enough: its tiles are drawn on the
+ * select, loading and Tournament screens, not in the fight, and the font
+ * gives the pixels back when it leaves. A last resort, in the fight only. */
+static int atlas_roster(void) { return tmst_compat_roster_query() && psx_mod_read_word(0x800ae204) == 8; }
 /* This frame: the sheet in place and up to date, or 0. */
 static int place_atlas(void) {
     if (!atlas_built) build_atlas();
     unsigned gen = tmst_compat_high_vram_generation();
-    if (atlas_x < 0 || !atlas_fits(atlas_x, atlas_y)) {
+    int roster = atlas_roster();
+    if (atlas_x < 0 || !atlas_fits(atlas_x, atlas_y, roster)) {
         atlas_give_back();
-        for (int y = 1024 - ATLAS_H; y >= 512 && atlas_x < 0; y -= 8)
-            for (int x = 1024 - ATLAS_W; x >= 0; x -= 64)
-                if (atlas_fits(x, y)) { atlas_x = x; atlas_y = y; tmst_log("overlay: the font at x %d y %d", x, y); break; }
+        /* clear of a borrowed picture first (issue #37: Tournament Mode's
+         * canvas wrote over the glyphs at x 832 each time it was uploaded) */
+        for (int pass = 0; pass < 2 + roster && atlas_x < 0; pass++)
+            for (int y = 1024 - ATLAS_H; y >= 512 && atlas_x < 0; y -= 8)
+                for (int x = 1024 - ATLAS_W; x >= 0; x -= 64)
+                    if (atlas_fits(x, y, pass == 2) && (pass || !picture_overlaps(x, y, ATLAS_W, ATLAS_H))) {
+                        atlas_x = x; atlas_y = y; tmst_log("overlay: the font at x %d y %d", x, y); break;
+                    }
         if (atlas_x < 0) {
             if (!atlas_said) { atlas_said = 1; tmst_log("overlay: no room for the font in the upper VRAM half"); }
             return 0;
@@ -655,20 +715,22 @@ void tmst_prim_screen_copy(TmstPrims *k, int x, int y, int w, int h, int dx, int
  * texels blended. */
 static void picture_prims(TmstPrims *k) {
     int one = sw == pw && sh == ph;
-    int b[2][4]; bands(b);
-    for (int ty = 0; ty * TILE < ph; ty++)
+    int b[4][4], n = 0;
+    if (split) n = bands(b);
+    else for (; n * TILE < ph; n++) { b[n][0] = vx; b[n][1] = vy + n * TILE; b[n][2] = n * TILE; b[n][3] = ph - n * TILE < TILE ? ph - n * TILE : TILE; }
+    for (int i = 0; i < n; i++)
         for (int tx = 0; tx * TILE < pw; tx++) {
             int w = pw - tx * TILE < TILE ? pw - tx * TILE : TILE;
-            int h = ph - ty * TILE < TILE ? ph - ty * TILE : TILE;
-            /* the tile's texels: its band's place (a split picture's second
-             * band starts inside its page row: v from there) */
-            int bx = split ? b[ty][0] : vx, by = split ? b[ty][1] : vy + ty * TILE;
+            int h = b[i][3], row0 = b[i][2];
+            /* the tile's texels: its band's place (a band may start inside
+             * its page row: v from there) */
+            int bx = b[i][0], by = b[i][1];
             unsigned page = (unsigned)(bx + tx * TILE) / 64u;
             unsigned ybit = (unsigned)(by - 512) / 256u & 1u;
             uint32_t v0 = (uint32_t)(by - 512) % 256u;
             uint32_t tpage = page | ybit << 4 | 2u << 7 /* 15-bit */ | 1u << 11;
             if (one) {
-                int x = sx + tx * TILE, y = sy + ty * TILE;
+                int x = sx + tx * TILE, y = sy + row0;
                 tmst_prim_room(k, 5);
                 tmst_prim_word(k, 0xE1000000u | tpage | 1u << 10);
                 tmst_prim_word(k, 0x67808080u);                       /* raw sprite, half see-through texels */
@@ -677,7 +739,7 @@ static void picture_prims(TmstPrims *k) {
                 tmst_prim_word(k, (uint32_t)h << 16 | (uint32_t)w);
             } else {
                 int x0 = sx + tx * TILE * sw / pw, x1 = sx + (tx * TILE + w) * sw / pw;
-                int y0 = sy + ty * TILE * sh / ph, y1 = sy + (ty * TILE + h) * sh / ph;
+                int y0 = sy + row0 * sh / ph, y1 = sy + (row0 + h) * sh / ph;
                 uint32_t u1 = (uint32_t)(w > 255 ? 255 : w), v1 = v0 + (uint32_t)h > 255 ? 255 : v0 + (uint32_t)h;
                 tmst_prim_room(k, 9);
                 tmst_prim_word(k, 0x2E808080u);                       /* textured quad (x 1.0), half see-through texels */
@@ -739,7 +801,7 @@ static void write_chain(uint32_t e1_before) {
                 if (!kept_w || (gen != vram_generation && !borrow)) keep();
                 upload_picture();
                 dirty = 0; vram_generation = gen; uploaded_frame = frame;
-                int b[2][4];
+                int b[4][4];
                 held_n = bands(b);
                 for (int i = 0; i < held_n; i++) {
                     held_r[i].x = b[i][0]; held_r[i].y = b[i][1]; held_r[i].w = pw; held_r[i].h = b[i][3];
