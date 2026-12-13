@@ -487,9 +487,11 @@ static void atlas_give_back(void) {
     if (atlas_x >= 0 && atlas_has_kept) vram_up("font back", atlas_x, atlas_y, ATLAS_W, ATLAS_H, atlas_kept);
     atlas_x = -1; atlas_has_kept = 0; atlas_dirty = 1;
 }
-/* roster: the TTT1 roster's HD tiles' fixed places allowed too (atlas_roster) */
-static int atlas_fits(int x, int y, int roster) {
-    return (y - 512) / 256 == (y + ATLAS_H - 1 - 512) / 256 && !tmst_compat_high_vram_taken(x, y, ATLAS_W, ATLAS_H) &&
+/* roster: the TTT1 roster's HD tiles' fixed places allowed too (atlas_roster);
+ * off: the fights' own users' places too (atlas_off_fight) */
+static int atlas_fits(int x, int y, int roster, int off) {
+    return (y - 512) / 256 == (y + ATLAS_H - 1 - 512) / 256 &&
+           !(off ? tmst_compat_high_vram_taken_off_fight : tmst_compat_high_vram_taken)(x, y, ATLAS_W, ATLAS_H) &&
            (roster || !tmst_compat_roster_hd_area(x, y, ATLAS_W, ATLAS_H)) && !split_overlaps(x, y, ATLAS_W, ATLAS_H);
 }
 /* Issue #37: a remake stage and the arcade HUD leave the font no other room
@@ -498,21 +500,37 @@ static int atlas_fits(int x, int y, int roster) {
  * select, loading and Tournament screens, not in the fight, and the font
  * gives the pixels back when it leaves. A last resort, in the fight only. */
 static int atlas_roster(void) { return tmst_compat_roster_query() && psx_mod_read_word(0x800ae204) == 8; }
+/* Issue #39: a fight left by the pause's RESET leaves its stage, hit sparks
+ * and lasers (Devil Jin's DR laser) holding their places on the menu (4) and
+ * the grid / Tournament screens (10), where they draw nothing: there the font
+ * may take them, a last resort. It keeps their pixels and gives them back
+ * when it leaves (before the loading screen, 11, where the next fight's own
+ * come in), and reads them again when the stage engine uploads. */
+static int atlas_off_fight(void) {
+    unsigned s = psx_mod_read_word(0x800ae204) & 0xffff;
+    return s == 4 || s == 10;
+}
 /* This frame: the sheet in place and up to date, or 0. */
 static int place_atlas(void) {
     if (!atlas_built) build_atlas();
     unsigned gen = tmst_compat_high_vram_generation();
-    int roster = atlas_roster();
-    if (atlas_x < 0 || !atlas_fits(atlas_x, atlas_y, roster)) {
+    int roster = atlas_roster(), off = atlas_off_fight();
+    if (atlas_x < 0 || !atlas_fits(atlas_x, atlas_y, roster, off)) {
         atlas_give_back();
         /* clear of a borrowed picture first (issue #37: Tournament Mode's
-         * canvas wrote over the glyphs at x 832 each time it was uploaded) */
-        for (int pass = 0; pass < 2 + roster && atlas_x < 0; pass++)
+         * canvas wrote over the glyphs at x 832 each time it was uploaded);
+         * passes 2 (in a fight) the roster's places, 3 and 4 (off a fight,
+         * issue #39) the fights' users' places, clear of the picture first */
+        for (int pass = 0; pass < 5 && atlas_x < 0; pass++) {
+            if ((pass == 2 && !roster) || (pass >= 3 && !off)) continue;
             for (int y = 1024 - ATLAS_H; y >= 512 && atlas_x < 0; y -= 8)
                 for (int x = 1024 - ATLAS_W; x >= 0; x -= 64)
-                    if (atlas_fits(x, y, pass == 2) && (pass || !picture_overlaps(x, y, ATLAS_W, ATLAS_H))) {
-                        atlas_x = x; atlas_y = y; tmst_log("overlay: the font at x %d y %d", x, y); break;
+                    if (atlas_fits(x, y, pass == 2, pass >= 3) && (pass == 1 || pass == 4 || !picture_overlaps(x, y, ATLAS_W, ATLAS_H))) {
+                        atlas_x = x; atlas_y = y;
+                        tmst_log("overlay: the font at x %d y %d%s", x, y, pass >= 3 ? " (over a left fight's places)" : "");
+                        break;
                     }
+        }
         if (atlas_x < 0) {
             if (!atlas_said) { atlas_said = 1; tmst_log("overlay: no room for the font in the upper VRAM half"); }
             return 0;

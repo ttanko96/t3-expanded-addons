@@ -354,8 +354,11 @@ int art_read_texture(uint32_t tpage, uint32_t clut, int u, int v, int w, int h, 
  * length) pairs from +16; TIM 0 the VS portrait, TIM 2 the grid icon, each an
  * 8-bit TIM with one palette. The portrait is banded as the game's own: four
  * bands of 64 rows, each on its quarter of the palette (indices 0..63). */
-/* mods/ttt1/<Key>-T3-<suffix>, whatever the key's case. */
+/* mods/ttt1/<Key>-T3-<suffix>, a DR character's <Key>-DR-<suffix> (issue #39),
+ * whatever the key's case. */
+static int guest_dr;                       /* the guest being loaded is a DR character */
 static int guest_path(const char *key, const char *suffix, char *path, size_t size) {
+    const char *family = guest_dr ? "DR" : "T3";
     const char *base = SDL_GetBasePath();
     char dir[4200]; snprintf(dir, sizeof dir, "%smods/ttt1", base ? base : "./");
 #if !defined(PSX_SDL3)
@@ -363,12 +366,12 @@ static int guest_path(const char *key, const char *suffix, char *path, size_t si
 #endif
     path[0] = 0;
 #ifdef _WIN32
-    char pattern[4300]; snprintf(pattern, sizeof pattern, "%s\\%s-T3-%s", dir, key, suffix);
+    char pattern[4300]; snprintf(pattern, sizeof pattern, "%s\\%s-%s-%s", dir, key, family, suffix);
     WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(pattern, &fd);
     if (h != INVALID_HANDLE_VALUE) { snprintf(path, size, "%s\\%s", dir, fd.cFileName); FindClose(h); }
 #else
     DIR *d = opendir(dir); struct dirent *e;
-    char want[96]; snprintf(want, sizeof want, "%s-T3-%s", key, suffix);
+    char want[96]; snprintf(want, sizeof want, "%s-%s-%s", key, family, suffix);
     while (d && (e = readdir(d))) if (!strcasecmp(e->d_name, want)) { snprintf(path, size, "%s/%s", dir, e->d_name); break; }
     if (d) closedir(d);
 #endif
@@ -445,10 +448,11 @@ static int tim8(const uint8_t *d, size_t n, size_t at, ArtImage *out) {
     *out = (ArtImage){px, w, h};
     return 1;
 }
-void art_load_guest(const char *key) {
+void art_load_guest(const char *key, int dr) {
     int i = face_slot(key, 1);
     if (i < 0 || faces[i].guest_tried) return;
     faces[i].guest_tried = 1;
+    guest_dr = dr;
     char path[4400];
     if (!jui_path(key, path, sizeof path)) return;
     FILE *f = fopen(path, "rb");

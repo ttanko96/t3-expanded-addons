@@ -25,6 +25,10 @@ enum {
  * adds the arcade HUD, the cinematics' props, the PS2 lasers and weapons and
  * the roster's own query (issue #37). */
 int tmst_compat_high_vram_taken(int x, int y, int w, int h);
+/* The same without the fights' own users (the stage, TTT Hitspark, the wolf,
+ * the PS2 / DR lasers and weapons): after a fight left by the pause's RESET
+ * they still hold their places on the menu and Tournament screens (issue #39). */
+int tmst_compat_high_vram_taken_off_fight(int x, int y, int w, int h);
 /* Only TTT Hitspark's and the wolf's cells: written again whenever their
  * effect plays (each frame, "unless already there"). */
 int tmst_compat_high_vram_effects(int x, int y, int w, int h);

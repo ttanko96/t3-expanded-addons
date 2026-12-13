@@ -54,6 +54,10 @@ int tmst_compat_high_vram_taken(int x, int y, int w, int h) {
            TMST_USED(tekken3_ps2_laser_high_vram_used) || TMST_USED(tekken3_ps2_weapons_high_vram_used) ||
            TMST_USED(tekken3_ttt1_roster_high_vram_used);
 }
+int tmst_compat_high_vram_taken_off_fight(int x, int y, int w, int h) {
+    return TMST_USED(tekken3_arcade_hud_high_vram_used) || TMST_USED(tekken3_cine_props_high_vram_used) ||
+           TMST_USED(tekken3_ttt1_roster_high_vram_used);
+}
 int tmst_compat_roster_query(void) { return tekken3_ttt1_roster_high_vram_used != NULL; }
 int tmst_compat_arcade_hud(void) { return tekken3_arcade_hud_high_vram_used != NULL; }
 int tmst_compat_hud_write(int x, int y, int w, int h) { return TMST_USED(tekken3_arcade_hud_high_vram_used); }

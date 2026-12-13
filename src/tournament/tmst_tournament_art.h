@@ -63,8 +63,9 @@ const ArtImage *art_icon(const char *key);
 const ArtImage *art_portrait(const char *key);
 /* The loading screen's kept portrait (never the stock HD one), or NULL. */
 const ArtImage *art_portrait_cached(const char *key);
-/* A guest's from its .jui (the name of the file's key, as tekken3_guest_key). */
-void art_load_guest(const char *key);
+/* A guest's from its .jui (the name of the file's key, as tekken3_guest_key);
+ * dr: a DR character's, <Key>-DR-* (issue #39). */
+void art_load_guest(const char *key, int dr);
 /* A stock fighter's (ID 0..20) HD tile and portrait of the Expanded 1.5.1,
  * where its setup made them: drawn in place of the grid's and the loading
  * screen's. Nothing before 1.5.1. */
