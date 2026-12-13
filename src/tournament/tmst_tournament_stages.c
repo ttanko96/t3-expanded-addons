@@ -156,7 +156,7 @@ int tmst_t1_tourney_stage(const char *key, int drawn, int *stage) {
 static const Home random_t2[] = {
     {"xiaoyu", 1}, {"panda", 1}, {"jin", 2}, {"bryan", 3}, {"mokujin", 7}, {"tetsujin", 7}, {"gunjack", 8},
     {"drb", 8}, {"gon", 17}, {"eddy", 17}, {"tiger", 17}, {"julia", 19}, {"hwoarang", 20}, {"ogre", 22},
-    {"trueogre", 22}, {"unknown", 22}, {NULL, -1}};
+    {"trueogre", 22}, {"unknown", 22}, {"deviljin", 4}, {NULL, -1}};
 
 /* A fighter's Tekken 2 stage: Tekken 2's own (the T2 tournament's), else a
  * newcomer's of the list above; -1 none. */
@@ -195,7 +195,7 @@ static const Home option_t1[] = {
     {"gon", 6}, {"drb", 5},
     {"bruce", 3}, {"lee", 7}, {"kunimitsu", 8}, {"tetsujin", 0}, {"wang", 9}, {"baek", 3}, {"devil", 2},
     {"angel", 2}, {"unknown", 2}, {"jun", 0}, {"jack2", 5}, {"pjack", 5}, {"armorking", 4}, {"kazuya", 1},
-    {"michelle", 4}, {"ganryu", 1}, {"roger", 6}, {"alex", 6}, {NULL, -1}};
+    {"michelle", 4}, {"ganryu", 1}, {"roger", 6}, {"alex", 6}, {"deviljin", 8}, {NULL, -1}};
 
 int tmst_option_t1_stage(const char *key, int school, int *stage) {
     *stage = -1;
