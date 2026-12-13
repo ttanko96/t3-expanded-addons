@@ -1,4 +1,4 @@
-# TMST add-on for Tekken 3 Expanded
+# TMST add-on for T3 Expanded
 
 > **Disclaimer:** This project is a fan-made, non-commercial endeavor and is in no way affiliated with, authorized,
 > maintained, sponsored, or endorsed by Bandai Namco Entertainment Inc. or any of its affiliates. "Tekken" and all
@@ -131,6 +131,50 @@ VS against the CPU, or the CPU against itself, with a single controller.
   lamp lights on that row.
 - **In the fight:** the CPU fights as in the Arcade; START pauses (CPU VS CPU: START only, the pause menu as always).
   After the match the select screen comes back for a rematch; START + SELECT there goes back to the main menu.
+
+### Skin Selector
+Every outfit of a fighter on one panel, with the fighter standing in it, instead of a costume per button.
+- **On the character selects** (Arcade, VS, Team Battle, Tekken Ball, Time Attack, Survival, Practice, VS Mode+,
+  Tournament): ✕, □, △ or ○ opens the fighter's **COSTUME** panel; the buttons no longer pick a costume by themselves.
+    · Left/right (or up/down) choose an outfit
+    · ✕ take it
+    · ○ back to the grid.
+- **The rows**, in this order:
+    · **T3 P1, P2, P3** the Tekken 3 costumes on the fighter's Tekken 3 model (P3 once unlocked)
+    · **TTT P1 … P5** the Tekken Tag costumes on its Tekken Tag model (with the Expanded's TTT1 Characters); a guest
+      has its own costumes, a Dark Resurrection character **T5DR P1 …**
+    · **LEGACY 1 …** the Legacy Costume Pack's (below)
+    · **EXTRA 1 …** the Expanded's skins and the skin packs switched on in the Mods tab (Jarkins' too), numbered on.
+- **The preview:** the fighter stands in the chosen outfit on the panel, in its own idle stance. Without the TTT1
+  characters the panel shows the names only.
+- L1's outfit gallery does not open while the Skin Selector is on: its skins are the EXTRA rows. The EXTRA rows need
+  the OpenGL renderer (with Vulkan they are not shown).
+- **The opponents:** in the Tournament they wear the row you chose (T3 → their T3 costume, TTT → their TTT one, EXTRA
+  → one of their extras, at random); in the Arcade, Time Attack, Survival, Team Battle and Tekken Ball the CPU wears
+  your costume's number, on the model GAME OPTION's **CPU COSTUME** says.
+- **CPU COSTUME RANDOM:** with the Skin Selector on, GAME OPTION's **CPU COSTUME** has a third value, **RANDOM**: the
+  CPU wears any of its fighter's rows (T3, TTT, LEGACY, EXTRA), drawn for every match (in Team Battle for every member,
+  in the Tournament only in the Free one). Kept beside the memory card, in `tmst-cpu-costume.txt`.
+
+#### Legacy Costume Pack 1
+Costumes of the older Tekken games made again on the fighters' Tekken Tag models: 13 costumes for 8 fighters.
+- **Switching it on:** **Legacy Costume Pack** in the group right below the Skin Selector, **TMST / Skin Selector**;
+  it needs the Skin Selector.
+- **The costumes:**
+    · Heihachi: TEKKEN 2 HAKAMA, BLACK DOGI, YOUNG DOGI
+    · King: SUSPENDERS, TEKKEN 1 P3, TEKKEN 2
+    · Law: TEKKEN 2 ORANGE, BLACK JACKET
+    · P.Jack: TEKKEN 2 BLUE
+    · Jack-2: TEKKEN 1 KHAKI
+    · Michelle: TEKKEN 1 SWEATER
+    · Ganryu: WHITE DOGI
+    · Nina: her dark blue dress.
+- They are the **LEGACY 1, 2, 3** rows of the panel, before the EXTRA rows. The CPU never picks them by itself; with
+  a LEGACY costume chosen, the Tournament's opponents wear one of theirs (or T3 P1), and CPU COSTUME RANDOM can draw
+  them.
+- **Made on your machine:** the setup makes them from the Expanded's Tekken Tag import (TTT1 Characters needed) and
+  your **Tekken 2** disc. Their painting is kept in the add-on encrypted with a key from the Tekken 2 disc's own data:
+  without the disc, King's three and Nina's are left out and the others are made without it.
 
 ### Tekken 2 Content
 What the add-on takes from your own Tekken 2 disc (given to `Setup TMST.cmd`), in one package. The setup makes
@@ -279,6 +323,23 @@ space: the Jukebox's music takes it in `addons/tmst/workspace/`
 about 210 MB; Tekken 1, 2, TTT console and Tekken 5 DR
 keep the games' own ADPCM, which the Jukebox decodes as it plays).
 
+### With ExpandedHub (Windows, the simplest)
+
+[ExpandedHub](https://github.com/ttanko96/ExpandedHub) is a desktop app that downloads, installs, updates and
+launches Tekken 3 Expanded and its add-ons. With it, nothing has to be extracted or run by hand:
+
+1. **Install ExpandedHub** from its [latest release](https://github.com/ttanko96/ExpandedHub/releases/latest) as its
+   README says, and install **Tekken 3 Expanded** in it first (TMST goes inside it).
+2. **Your game files** (optional): give the hub your **Tekken 2** and **Tekken 1** discs (in the install window,
+   under *Your game files*, or in **Settings → ISO Management**). They give the Tekken 2 and Tekken 1 music and stages.
+3. **Open TMST Add-on and click Install.** Allow the scripts when asked. The hub downloads the add-on's ZIP into
+   `addons/tmst`, runs the add-on's setup (music, stages, portraits) and builds Tekken 3 Expanded again with it, so
+   this takes a while.
+4. **Play from Tekken 3 Expanded:** open it in the hub and click **Play**; the mods are in the **TMST** group of the
+   Mods tab.
+
+An add-on already installed by hand can be linked to the hub: from then on the hub updates it where it is.
+
 ### Tekken 3 Expanded 1.5.0 and later
 
 The Expanded builds add-ons in by itself
@@ -314,7 +375,8 @@ Below, `C:\<your_folder>\tekken3-expanded` is the Expanded's folder: change it i
    progress bar and a setup log), which uses the Expanded's own Python and compilers. Click **Install & play**; it:
    - takes your **Tekken 1** disc too (optional; USA SLUS-00006, Europe SCES-00005 or Japan SLPS-00040, every
      version, its own field; it gives the Tekken 1 stages and the Jukebox's Tekken 1 music);
-   - takes your **Tekken 2** disc (optional; it gives the Jukebox's Tekken 1 and 2 music and the Tekken 2 stages):
+   - takes your **Tekken 2** disc (optional; it gives the Jukebox's Tekken 1 and 2 music, the Tekken 2 stages and
+     the Legacy Costume Pack's painting):
      - the window fills it in when it finds one beside the discs the Expanded's setup was given; **Browse** for
        another, or clear the field to go on without it; a disc dropped on `Setup TMST.cmd` is filled in too;
      - USA (SLUS-00213) and Europe (SCES-00255), as a `.cue` with its `.bin` files, a `.bin` or a `.chd`;
@@ -325,9 +387,11 @@ Below, `C:\<your_folder>\tekken3-expanded` is the Expanded's folder: change it i
      - the Jukebox's TTT console and arcade music (from the TTT PS2 disc's and tektagt.zip's music the Expanded's
        setup imported), its Tekken 5 DR music (from the Dark Resurrection ISO the Expanded's setup was given) and its
        title lists;
-     - from the Tekken 3 disc the Expanded runs: Tournament Mode's portraits of the Tekken 3 fighters;
-   - rebuilds the game with every mod of the add-on (Jukebox, Photo Mode, Tournament Mode, VS Mode+, Tekken 2 Content, Tekken 1 Content), as the
-     Expanded's setup builds it: your mod settings and game data stay.
+     - from the Tekken 3 disc the Expanded runs: Tournament Mode's portraits of the Tekken 3 fighters and the Skin
+       Selector's Tekken 3 models;
+     - from the Expanded's Tekken Tag import (and the Tekken 2 disc): the Legacy Costume Pack;
+   - rebuilds the game with every mod of the add-on (Jukebox, Photo Mode, Tournament Mode, VS Mode+, Skin Selector,
+     Tekken 2 Content, Tekken 1 Content), as the Expanded's setup builds it: your mod settings and game data stay.
 
    The window says so if the Expanded has not been set up yet or the game is running. When it reads
    `The TMST add-on is installed`, **Play** opens the game's launcher. From Expanded 1.5.0 on, its **Update & play**
@@ -419,6 +483,13 @@ default). Restart the game after switching a mod.
 
 ## Updating and removing
 
+- **With ExpandedHub:** when a new TMST is out, the hub shows it on TMST Add-on's page: click **Update**. It
+  updates the add-on where it is, runs its setup again and rebuilds the game; the `workspace` folder, your mod
+  settings, Jukebox choices and tournament progress stay. To remove it, **Uninstall** TMST Add-on in the hub, then
+  click **Build again** on Tekken 3 Expanded, so that the game is built without it.
+
+Without the hub:
+
 - **Expanded update** (Update & play): the add-on stays in the build. If the TMST group is missing afterwards, run
   `Setup TMST.cmd` (macOS: `Setup TMST.command`, Linux: `Setup TMST.sh`) again. **Expanded 1.5.0 needs TMST 0.2.0
   or later** (`TMST_VERSION` in `addon.cmake`): update the add-on too, or 1.5.0 builds the game without it.
@@ -444,11 +515,20 @@ default). Restart the game after switching a mod.
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE). `tools/ttm_render.c` adapts the C352 replay of
-[Tekken 3 Expanded](https://github.com/omarma/tekken3-expanded) by Matthew Stan (PolyForm Noncommercial 1.0.0), itself
-an adaptation of MAME's C352 by R. Belmont and superctr (BSD-3-Clause, [licenses/MAME-BSD-3-Clause.txt](licenses/MAME-BSD-3-Clause.txt)).
-The add-on's lettering is Fira Sans Medium by The Mozilla Foundation and Telefonica S.A. (SIL Open Font License 1.1,
-[tools/data/fonts/OFL.txt](tools/data/fonts/OFL.txt)), drawn into `src/core/tmst_ui_font_data.c` by `tools/ui_font.py` (in the repository, not in the release ZIPs).
-The Tekken 2 Remake's backgrounds (`tools/data/t2-remake-patches/`) are new pictures of the author's own, made from
-text descriptions alone; they are kept as patches mixed with a key made from the Tekken 2 disc's own data, so they
-open only with your disc.
+The add-on is licensed under [PolyForm Noncommercial 1.0.0](LICENSE).
+
+### Third-party parts
+
+| Part | Origin | License |
+| --- | --- | --- |
+| `tools/ttm_render.c` | Adapts the C352 replay of [Tekken 3 Expanded](https://github.com/omarma/tekken3-expanded) by Matthew Stan | PolyForm Noncommercial 1.0.0 |
+| └ the C352 replay itself | MAME's C352 by R. Belmont and superctr | BSD-3-Clause ([licenses/MAME-BSD-3-Clause.txt](licenses/MAME-BSD-3-Clause.txt)) |
+| The add-on's lettering | Fira Sans Medium by The Mozilla Foundation and Telefonica S.A., drawn into `src/core/tmst_ui_font_data.c` by `tools/ui_font.py`* | SIL Open Font License 1.1 ([tools/data/fonts/OFL.txt](tools/data/fonts/OFL.txt)) |
+
+\* `tools/ui_font.py` is in the repository, not in the release ZIPs.
+
+### Tekken 2 Remake backgrounds and Legacy Costume Pack painting
+
+The backgrounds in `tools/data/t2-remake-patches/` are the author's own new pictures, made from text descriptions
+alone; the Legacy Costume Pack's painting in `tools/data/legacy-paint.t2l` is the author's own painting. Both are
+stored mixed with a key made from the Tekken 2 disc's own data, so they open only with your disc.
