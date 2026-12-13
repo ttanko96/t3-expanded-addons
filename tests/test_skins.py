@@ -28,12 +28,13 @@ class SkinRowsTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def rows(self, id, guest=0, third=0, rp=0, variants=0, files=0, busy=0, same='00000', extras='', skins=False, legacy=''):
+    def rows(self, id, guest=0, third=0, rp=0, variants=0, files=0, busy=0, same='00000', extras='', skins=False, legacy='',
+             cards=False):
         out = subprocess.run([str(self.exe), 'rows', *map(str, (id, guest, third, rp, variants, files, busy, same)),
                               *([extras] if extras else []), *(['L:' + legacy] if legacy else [])],
                              check=True, capture_output=True, text=True).stdout.splitlines()
-        rows = [tuple(line.rsplit(' ', 4)) for line in out]
-        return rows if skins else [r[:4] for r in rows]
+        rows = [tuple(line.rsplit(' ', 5)) for line in out]
+        return rows if cards else [r[:5] for r in rows] if skins else [r[:4] for r in rows]
 
     def test_native_without_ttt1(self):
         # Paul without the import: the game's two costumes; the third on Start once unlocked.
@@ -73,6 +74,24 @@ class SkinRowsTest(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], ['T3 P1', 'T3 P2', 'TTT P1', 'TTT P2', 'EXTRA 1'])
         # without the import too, numbered from 1
         self.assertEqual([r[0] for r in self.rows(7, extras='1:8000,1:4000')], ['P1', 'P2', 'EXTRA 1', 'EXTRA 2'])
+
+    def test_add_on_cards(self):
+        # another add-on's cards (Jarkins' packs) after the Expanded's skins, numbered on: Julia's BLUE
+        # TURQUOISE, then CHEIF'S CHEIF (punch) and PINK & BLACK (kick), gallery indexes 3 and 4
+        rows = self.rows(10, rp=1, variants=0x0f, extras='5:8000,-1:8000:3,-1:4000:4', cards=True)
+        self.assertEqual(rows[-3:], [('EXTRA 1', SQUARE, '0', '-1', '5', '-1'), ('EXTRA 2', SQUARE, '0', '-1', '-1', '3'),
+                                     ('EXTRA 3', CROSS, '1', '-1', '-1', '4')])
+        # a guest's: its own costumes, then the cards (Roger: P1, ROGER GREY on kick)
+        self.assertEqual(self.rows(35, guest=1, files=1, extras='-1:4000:0', cards=True),
+                         [('TTT P1', SQUARE, '0', '-1', '-1', '-1'), ('EXTRA 1', CROSS, '1', '-1', '-1', '0')])
+        # Kazuya: a Start card is his third costume, none where Start keeps its own job
+        self.assertEqual([r[0] for r in self.rows(23, guest=1, files=3, extras='-1:4000:0,-1:0008:1')],
+                         ['TTT P1', 'TTT P2', 'EXTRA 1', 'EXTRA 2'])
+        self.assertEqual([r[0] for r in self.rows(23, guest=1, files=3, busy=1, extras='-1:4000:0,-1:0008:1')],
+                         ['TTT P1', 'TTT P2', 'EXTRA 1'])
+        # after a guest's LEGACY rows
+        self.assertEqual([r[0] for r in self.rows(30, guest=1, files=1, legacy='5', extras='-1:8000:0')],
+                         ['TTT P1', 'LEGACY 1', 'EXTRA 1'])
 
     def test_legacies(self):
         # the Legacy Costume Pack's after the TTT rows, before the EXTRA ones: square, punch costume, variants 5..7

@@ -34,6 +34,7 @@
 #include "tmst_skins_rows.h"
 #include "tmst_skins_preview.h"
 #include "tmst_legacy.h"
+#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -127,7 +128,7 @@ static uint16_t previous[2] = {B_ALL, B_ALL}, hold[2];
 /* The row each slot took for each fighter (kind + 1, 0 none), kept from the
  * pick to the fights, until the modes menu: a Team Battle's members, the
  * tournament's picks before each match. */
-static struct { unsigned char kind, number, index, costume; signed char skin, variant; } chosen[2][IDS];
+static struct { unsigned char kind, number, index, costume; signed char skin, variant, card; } chosen[2][IDS];
 static unsigned frame;
 
 static int same_files(unsigned id, int a, int b);
@@ -153,6 +154,148 @@ int tmst_skins_extras(unsigned id, int *skins, unsigned *costumes, int max) {
     for (int i = 0; costumes && i < n; i++) costumes[i] = button_costume(buttons[i]);
     return n;
 }
+/* ---- another add-on's cards in the Expanded's outfit gallery (the user's
+ * request, 2026-12-13, docs/handoffs/handoff_jarkins_compat.md): Jarkins'
+ * skin and guest packs list their cards in the gallery's catalog (extra,
+ * skin -1). Each is an EXTRA row after the Expanded's skins, a native's and a
+ * guest's alike, taken through the gallery itself (take_card below), so the
+ * add-on sees the card chosen as it does from L1 and dresses the fighter in
+ * its own way: its model, its paint. Only a card whose pack is switched on is
+ * listed (the launcher's mods/state.toml, as Jarkins reads it), and a guest's
+ * costume that only a pack brings (not in the TTT1 import) is no TTT row: it
+ * is that pack's card. Read once, from the files Jarkins stages: nothing of
+ * its code is called. ---- */
+enum { CARDS_MAX = 64 };
+typedef struct {
+    int character, costume, model;   /* costume 1..3 (a guest's pack), the pack's model key (a native's: skin.txt) */
+    char name[40], key[24], folder[96];
+    int enabled;
+} AddonCard;
+static AddonCard addon_card[CARDS_MAX];
+static int addon_cards = -1;
+/* A package the launcher has switched off: a [[feature]] of it saved with enabled = false.
+ * One it never saved keeps its manifest's default (Jarkins' skin packs: on), and no
+ * file at all means nothing is off. */
+static int state_switched_off(const char *id) {
+    char path[4300], line[512], package[160] = "", needle[160];
+    snprintf(path, sizeof path, "%smods/state.toml", tmst_files_game_dir());
+    snprintf(needle, sizeof needle, "\"%s\"", id);
+    FILE *f = fopen(path, "rb");
+    int off = 0, feature = 0;
+    while (f && !off && fgets(line, sizeof line, f)) {
+        if (!strncmp(line, "[[", 2)) { feature = !strncmp(line, "[[feature]]", 11); package[0] = 0; continue; }
+        if (feature && !strncmp(line, "package_id", 10)) snprintf(package, sizeof package, "%s", line);
+        else if (feature && strstr(package, needle) && strstr(line, "enabled") && strstr(line, "false")) off = 1;
+    }
+    if (f) fclose(f);
+    return off;
+}
+static void trim_line(char *s) {
+    size_t n = strlen(s);
+    while (n && (s[n - 1] == '\r' || s[n - 1] == '\n' || s[n - 1] == ' ')) s[--n] = 0;
+}
+static void cards_load(void) {
+    if (addon_cards >= 0) return;
+    addon_cards = 0;
+    const char *base = tmst_files_game_dir();
+    char path[4300], line[512];
+    /* A guest's packs: mods/jarkins-data/guest-cards.txt, "ID|Key|CARD|costume|folder"; a pack is on
+     * unless the launcher saved jarkins.guest.<folder> switched off (it lists a package switched off
+     * too, with its feature's enabled = false: the user's report, 2026-12-13). */
+    snprintf(path, sizeof path, "%smods/jarkins-data/guest-cards.txt", base);
+    FILE *f = fopen(path, "rb");
+    while (f && fgets(line, sizeof line, f) && addon_cards < CARDS_MAX) {
+        AddonCard *c = &addon_card[addon_cards];
+        memset(c, 0, sizeof *c);
+        trim_line(line);
+        if (line[0] == '#' || sscanf(line, "%d|%23[^|]|%39[^|]|%d|%95s", &c->character, c->key, c->name, &c->costume,
+                                     c->folder) != 5) continue;
+        char id[160];
+        snprintf(id, sizeof id, "jarkins.guest.%s", c->folder);
+        c->enabled = !state_switched_off(id);
+        c->model = -1;
+        addon_cards++;
+    }
+    if (f) fclose(f);
+    /* A native's packs: mods/skins/<package>/skin.txt ("card", "character", "model"), on unless the
+     * launcher saved <package> switched off (its default is on: Jarkins activates it then). A folder
+     * that cannot be listed (the APK's) lists none: its cards then count as on. */
+    snprintf(path, sizeof path, "%smods/skins", base);
+    DIR *d = opendir(path);
+    struct dirent *e;
+    while (d && (e = readdir(d)) && addon_cards < CARDS_MAX) {
+        if (e->d_name[0] == '.') continue;
+        char file[4500];
+        snprintf(file, sizeof file, "%s/%s/skin.txt", path, e->d_name);
+        if (!(f = fopen(file, "rb"))) continue;
+        AddonCard *c = &addon_card[addon_cards];
+        memset(c, 0, sizeof *c);
+        c->character = -1; c->model = -1;
+        while (fgets(line, sizeof line, f)) {
+            trim_line(line);
+            if (!strncmp(line, "card ", 5)) snprintf(c->name, sizeof c->name, "%s", line + 5);
+            else if (sscanf(line, " character %d", &c->character) == 1) {}
+            else if (sscanf(line, " model %d", &c->model) == 1) {}
+        }
+        fclose(f);
+        if (!c->name[0] || c->character < 0) continue;
+        snprintf(c->folder, sizeof c->folder, "%s", e->d_name);
+        c->enabled = !state_switched_off(c->folder);
+        addon_cards++;
+    }
+    if (d) closedir(d);
+    for (int i = 0; i < addon_cards; i++)
+        tmst_log("skins: an add-on's card \"%s\" (fighter %d, %s%s)", addon_card[i].name, addon_card[i].character,
+                 addon_card[i].folder, addon_card[i].enabled ? "" : ", switched off");
+}
+static const AddonCard *card_info(unsigned id, const char *name) {
+    cards_load();
+    for (int i = 0; name && i < addon_cards; i++)
+        if (addon_card[i].character == (int)id && !strcmp(addon_card[i].name, name)) return &addon_card[i];
+    return NULL;
+}
+/* The button the gallery hands the game for a card (tekken3_outfits.c card_button,
+ * game_button): a native's Start or R3 card confirms with kick, a guest's R3 with Start. */
+static uint16_t card_press(unsigned id, uint16_t confirm) {
+    if (confirm == B_START || confirm == 0x0004) return id < 23 ? B_CROSS : B_START;
+    return confirm;
+}
+/* The fighter's cards, those of a pack switched on (one this add-on cannot tell, on). */
+static int cards_of(unsigned id, int *cards, uint16_t *buttons, int max) {
+    int n = 0;
+    for (int i = 0; n < max; i++) {
+        const Tekken3OutfitEntry *e = tekken3_outfits_entry((int)id, i);
+        if (!e) break;
+        if (!e->extra || e->skin >= 0) continue;
+        const AddonCard *c = card_info(id, e->name);
+        if (c && !c->enabled) continue;
+        cards[n] = i; buttons[n] = card_press(id, e->confirm); n++;
+    }
+    return n;
+}
+/* A guest's costume c (1..3) whose files only a pack brings: a card names it and the TTT1
+ * import has no copy of it (Jarkins keeps the import's copies in mods/jarkins-stock). */
+static int pack_costume(unsigned id, unsigned c) {
+    cards_load();
+    for (int i = 0; i < addon_cards; i++) {
+        const AddonCard *k = &addon_card[i];
+        if (k->character != (int)id || k->costume != (int)c || !k->key[0]) continue;
+        char path[4300];
+        snprintf(path, sizeof path, "%smods/jarkins-stock/%s-TTT1-arcade-P%u.3dm", tmst_files_game_dir(), k->key, c);
+        return !tmst_files_exist(path);
+    }
+    return 0;
+}
+static void add_cards(unsigned id, TmstSkinFacts *f) {
+    int cards[TMST_SKIN_EXTRAS_MAX]; uint16_t buttons[TMST_SKIN_EXTRAS_MAX];
+    for (int k = 0; k < f->extras; k++) f->extra_card[k] = -1;
+    int n = cards_of(id, cards, buttons, TMST_SKIN_EXTRAS_MAX - f->extras);
+    for (int k = 0; k < n; k++) {
+        f->extra_skin[f->extras] = -1; f->extra_card[f->extras] = cards[k]; f->extra_button[f->extras] = buttons[k];
+        f->extras++;
+    }
+}
+
 static void facts(unsigned id, TmstSkinFacts *f) {
     memset(f, 0, sizeof *f);
     f->id = id;
@@ -160,8 +303,10 @@ static void facts(unsigned id, TmstSkinFacts *f) {
     f->start_busy = start_busy();
     if (f->guest) {
         f->guest_files = tekken3_guest_costume_files ? tekken3_guest_costume_files(id) : 1u;
+        for (unsigned c = 2; c <= 3; c++) if (pack_costume(id, c)) f->guest_files &= ~(1u << (c - 1));
         f->legacies = tmst_legacy_count(id);
         for (int k = 0; k < f->legacies && k < TMST_SKIN_LEGACY_MAX; k++) f->legacy_variant[k] = tmst_legacy_variant(id, k + 1);
+        add_cards(id, f);
         return;
     }
     f->third_unlocked = id < 32 && (psx_mod_read_word(THIRD_COSTUMES) >> id & 1);
@@ -169,6 +314,7 @@ static void facts(unsigned id, TmstSkinFacts *f) {
     for (unsigned v = 0; v < 5 && tekken3_ttt1_native_variant_file; v++)
         if (tekken3_ttt1_native_variant_file(id, v)) f->variants |= 1u << v;
     f->extras = extras_of(id, f->extra_skin, f->extra_button, TMST_SKIN_EXTRAS_MAX);
+    add_cards(id, f);
     f->legacies = tmst_legacy_count(id);          /* the Legacy Costume Pack's (0 without it) */
     for (int k = 0; k < f->legacies && k < TMST_SKIN_LEGACY_MAX; k++) f->legacy_variant[k] = tmst_legacy_variant(id, k + 1);
     for (int v = 1; v < 5; v++)
@@ -189,6 +335,35 @@ static int open_panel(unsigned slot, unsigned pad, unsigned id) {
     tmst_log("skins: P%u opens the panel for fighter %u (%d rows)", slot + 1, id, q->count);
     return 1;
 }
+/* An add-on's card, taken the way the gallery takes it from L1: opened for the slot,
+ * turned to the card, accepted. The gallery then holds the card for the fight
+ * (tekken3_outfits_card_chosen, the add-on's cue) and hands the game the card's button
+ * itself for a few polls (its pending press), so the panel presses nothing. 0 when the
+ * gallery cannot (a pad choosing for the other slot, a fighter it does not list). */
+extern int __real_tekken3_outfits_open(int player);
+extern Tekken3OutfitView __real_tekken3_outfits_view(int p);
+static int take_card(unsigned slot, unsigned pad, unsigned id, int card) {
+    if (slot != pad || card < 0) return 0;
+    if (!__real_tekken3_outfits_open((int)slot)) {
+        Tekken3OutfitView v = __real_tekken3_outfits_view((int)slot);
+        tmst_log("skins: P%u's gallery did not open for card %d (fighter %u; it holds %d, locked %d, %d cards)", slot + 1, card,
+                 id, v.character, v.locked, v.count);
+        return 0;
+    }
+    Tekken3OutfitView v = __real_tekken3_outfits_view((int)slot);
+    for (int i = 0; i < IDS && v.index != card; i++) {
+        if (!tekken3_outfits_cycle((int)slot, 1)) break;
+        v = __real_tekken3_outfits_view((int)slot);
+    }
+    if (v.character != (int)id || v.index != card) {
+        tekken3_outfits_close(0);
+        tmst_log("skins: P%u's gallery holds fighter %d card %d, not fighter %u card %d", slot + 1, v.character, v.index, id, card);
+        return 0;
+    }
+    tekken3_outfits_close(1);
+    tmst_log("skins: P%u takes the card \"%s\" through the gallery", slot + 1, v.name ? v.name : "");
+    return 1;
+}
 static void close_panels(void) {
     for (int s = 0; s < 2; s++) { panel[s].open = 0; panel[s].inject = 0; panel[s].card = 0; }
 }
@@ -203,8 +378,14 @@ static void take(unsigned slot, unsigned pad) {
     chosen[slot][q->id].skin = (signed char)(r->kind == TMST_ROW_EXTRA ? r->skin : -1);
     chosen[slot][q->id].variant = (signed char)r->variant;
     chosen[slot][q->id].costume = (unsigned char)r->costume;
+    chosen[slot][q->id].card = -1;
     q->open = 0;
     q->press = r->button; q->inject = INJECT_POLLS; q->pad = (int)pad; q->progress = progress(slot);
+    if (r->kind == TMST_ROW_EXTRA && r->card >= 0) {
+        /* The gallery presses its own button: none of ours (inject 0, the first poll nothing). */
+        if (take_card(slot, pad, q->id, r->card)) { chosen[slot][q->id].card = (signed char)r->card; q->press = 0; q->inject = 1; }
+        else tmst_log("skins: P%u's %s is the plain costume this time (no card taken)", slot + 1, label);
+    }
     /* The Expanded's MOVESET card opens on the press (a native with other moves). */
     q->card = q->id < TMST_NATIVES && tekken3_native_moves_available && tekken3_native_moves_available(q->id);
     hold[pad] = B_ALL;
@@ -250,7 +431,7 @@ static uint16_t input(int player, uint16_t buttons) {
         if (edges & B_CROSS) {
             take(slot, p);
             q->inject--;
-            return (uint16_t)~q->press;          /* the first poll of the press */
+            return (uint16_t)~q->press;          /* the first poll of the press (none: a card, the gallery's) */
         }
         if (edges & B_CIRCLE) {
             q->open = 0; hold[p] = B_ALL;
@@ -431,6 +612,7 @@ static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
     if (k == TMST_ROW_LEGACY + 1)
         return kind == TMST_MODEL_NATIVE && tmst_legacy_of_variant(id, (unsigned)chosen[slot][id].variant)
                ? chosen[slot][id].variant : TMST_MODEL_PASS;
+    if (k == TMST_ROW_EXTRA + 1 && chosen[slot][id].card >= 0) return TMST_MODEL_PASS;   /* an add-on's card: its model */
     return k == TMST_ROW_T3 + 1 || k == TMST_ROW_EXTRA + 1 ? -1 : TMST_MODEL_PASS;   /* an EXTRA: the PS1 costume its skin is drawn over */
 }
 
@@ -442,6 +624,7 @@ static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
  * outside the tournament, the tournament's opponent's; the skin only over the
  * costume it is drawn on. Worked out once a VBlank. ---- */
 static int worn[2] = {-1, -1};
+static int carded[2];            /* the slot wears an add-on's card: the gallery's own answer (its pack's paint) */
 static int slot_skin(unsigned s, unsigned id) {
     if (id >= IDS) return -1;
     if (s == 1 && tmst_tournament_grid_state() != -1) return tmst_tournament_skin(id);
@@ -458,6 +641,7 @@ static void wear_tick(void) {
         int n = skin >= 0 ? extras_of(id, skins, buttons, TMST_SKIN_EXTRAS_MAX) : 0;
         for (int i = 0; i < n; i++) if (skins[i] == skin && button_costume(buttons[i]) == costume) over = 1;
         worn[s] = over ? skin : -1;
+        carded[s] = id < IDS && human(s) && chosen[s][id].kind == TMST_ROW_EXTRA + 1 && chosen[s][id].card >= 0;
         if (worn[s] != told[s]) {
             told[s] = worn[s];
             if (worn[s] >= 0) tmst_log("skins: P%u (fighter %u) wears skin %d", s + 1, id, worn[s]);
@@ -468,6 +652,7 @@ extern int __real_tekken3_outfits_skin_enabled(int skin, int cy);
 int __wrap_tekken3_outfits_skin_enabled(int skin, int cy) {
     if (!on) return __real_tekken3_outfits_skin_enabled(skin, cy);
     int p = cy >= 504 && cy <= 507 ? 0 : cy >= 508 && cy <= 511 ? 1 : -1;
+    if (p >= 0 && carded[p]) return __real_tekken3_outfits_skin_enabled(skin, cy);
     return p >= 0 && skin >= 0 && worn[p] == skin;
 }
 
@@ -689,6 +874,32 @@ static int row_files(const Panel *q, char *model, char *tim, char *idle, size_t 
     char name[40] = "";
     *native = 0;
     if (!root) return 0;
+    if (r->kind == TMST_ROW_EXTRA && r->card >= 0) {
+        /* An add-on's card: its pack's model, unpainted (the paint is the add-on's, drawn
+         * in the fight). A guest's from the pack's own files; a native's the TTT1 model of
+         * the pack's model key (skin.txt's model; without one King's P3, the rule the fight
+         * follows, else its costume's). */
+        const Tekken3OutfitEntry *e = tekken3_outfits_entry((int)id, r->card);
+        const AddonCard *c = e ? card_info(id, e->name) : NULL;
+        if (!c) return 0;
+        if (guest) {
+            if (!c->key[0] || c->costume < 1) return 0;
+            snprintf(model, size, "%smods/jarkins-guests/%s/data/%s-TTT1-arcade-P%d.3dm", tmst_files_game_dir(), c->folder,
+                     c->key, c->costume);
+            snprintf(tim, size, "%smods/jarkins-guests/%s/data/%s-TTT1-arcade-P%d.tim", tmst_files_game_dir(), c->folder,
+                     c->key, c->costume);
+            snprintf(idle, size, "%s/%s-TTT1-idle.poses", root, c->key);
+            return 1;
+        }
+        if (id >= TMST_NATIVES || !tekken3_ttt1_native_variant_file) return 0;
+        int v = c->model;
+        if (v < 0 || v > 4) v = !tekken3_ttt1_native_variant_file(id, 4) && tekken3_ttt1_native_variant_file(id, 2) ? 2 : (int)r->costume;
+        if (!tekken3_ttt1_native_variant_file(id, (unsigned)v)) v = 0;
+        snprintf(model, size, "%s/%s-Native-TTT1-arcade-P%d.3dm", root, native_name[id], v + 1);
+        snprintf(tim, size, "%s/%s-Native-TTT1-arcade-P%d.tim", root, native_name[id], v + 1);
+        snprintf(idle, size, "%s/%s-TTT1-idle.poses", root, idle_name(id));
+        return 1;
+    }
     if ((r->plain && (id == TMST_GON || id == TMST_DRB)) || (r->kind == TMST_ROW_EXTRA && id < TMST_NATIVES)) {
         if (r->costume > 1) return 0;            /* no third costume of theirs on the disc */
         char rel[80], key[16];
@@ -781,11 +992,16 @@ static Preview *preview_for(unsigned slot) {
     char model[600] = "", tim[600] = "", idle[600] = "", pack[600], acc[600];
     int native = 0;
     if (!row_files(&panel[slot], model, tim, idle, sizeof model, &native)) model[0] = 0;
-    if (!strcmp(pv->key, model)) return pv->model ? pv : NULL;
+    /* The key: the model and what paints it (two rows share a model file: King's T3 P1 and
+     * his BLACK & RED card, his P3 both; the user's report, 2026-12-13). */
+    char key[sizeof pv->key];
+    const TmstSkinRow *kr = &panel[slot].rows[panel[slot].index];
+    snprintf(key, sizeof key, "%s|%d|%d", model, kr->skin, kr->card);
+    if (!strcmp(pv->key, key)) return pv->model ? pv : NULL;
     tmst_model_free(pv->model); pv->model = NULL; pv->frames = 0; pv->bounce = 0; pv->native = native;
     tmst_skin_free(pv->skin); pv->skin = NULL;
     free(pv->stance); pv->stance = NULL; pv->stance_size = 0;
-    snprintf(pv->key, sizeof pv->key, "%s", model);
+    snprintf(pv->key, sizeof pv->key, "%s", key);
     if (!model[0]) return NULL;
     /* <..>-TTT1-idle.poses -> <..>-TTT1-combat.jmv; <..>.3dm -> <..>.acc */
     size_t il = strlen(idle), ml = strlen(model);
@@ -843,6 +1059,25 @@ static Preview *preview_for(unsigned slot) {
                 pv->skin = tmst_skin_load(mapping, rgba, row->skin == 2);
                 tmst_model_set_skin(pv->model, pv->skin);
                 if (!pv->skin) tmst_log("skins: P%u's preview: no skin pack at %s", slot + 1, dir);
+            }
+            /* An add-on's card of a native: its pack's atlas over the TTT1 model it describes
+             * (mods/skins/<package>: mapping.bin and <fighter>.rgba, the slot's own name), matched
+             * the way the renderer matches it in the fight. */
+            const unsigned rid = panel[slot].id;
+            if (row->kind == TMST_ROW_EXTRA && row->card >= 0 && rid < TMST_NATIVES) {
+                const Tekken3OutfitEntry *e = tekken3_outfits_entry((int)rid, row->card);
+                const AddonCard *c = e ? card_info(rid, e->name) : NULL;
+                if (c) {
+                    char dir[600], mapping[700], rgba[700], atlas[24];
+                    snprintf(atlas, sizeof atlas, "%s", native_name[rid]);
+                    for (char *ch = atlas; *ch; ch++) if (*ch >= 'A' && *ch <= 'Z') *ch = (char)(*ch - 'A' + 'a');
+                    snprintf(dir, sizeof dir, "%smods/skins/%s", tmst_files_game_dir(), c->folder);
+                    snprintf(mapping, sizeof mapping, "%s/mapping.bin", dir);
+                    snprintf(rgba, sizeof rgba, "%s/%s.rgba", dir, atlas);
+                    pv->skin = tmst_skin_load(mapping, rgba, 0);
+                    tmst_model_set_skin(pv->model, pv->skin);
+                    if (!pv->skin) tmst_log("skins: P%u's preview: no pack at %s", slot + 1, rgba);
+                }
             }
             if (pv->stance) {
                 /* Its accessories' springs, the game's own (the table of the solver
