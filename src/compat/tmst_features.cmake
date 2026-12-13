@@ -148,5 +148,16 @@ function(tmst_detect_features out)
     if(NOT _l1 EQUAL -1 AND NOT _l2 EQUAL -1 AND NOT _l3 EQUAL -1)
         list(APPEND _defs "TMST_HAS_LEGACY_MODELS=1")
     endif()
+    # A gallery card a mod lists (Tekken3OutfitEntry.extra): not in the stock
+    # Expanded, a mod's core patch (the Jarkins add-on) adds it. The Skin
+    # Selector's EXTRA rows take such cards only where it is (local #6).
+    set(_outfits "")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/psxrecomp/runtime/include/tekken3_outfits.h")
+        file(READ "${CMAKE_SOURCE_DIR}/psxrecomp/runtime/include/tekken3_outfits.h" _outfits)
+    endif()
+    string(REGEX MATCH "typedef struct Tekken3OutfitEntry {[^}]*int extra;" _x "${_outfits}")
+    if(_x)
+        list(APPEND _defs "TMST_HAS_OUTFIT_EXTRA=1")
+    endif()
     set(${out} "${_defs}" PARENT_SCOPE)
 endfunction()
