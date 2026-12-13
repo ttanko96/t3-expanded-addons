@@ -268,6 +268,7 @@ static uint16_t card_press(unsigned id, uint16_t confirm) {
 /* The fighter's cards, those of a pack switched on (one this add-on cannot tell, on). */
 static int cards_of(unsigned id, int *cards, uint16_t *buttons, int max) {
     int n = 0;
+#if TMST_HAS_OUTFIT_EXTRA
     for (int i = 0; n < max; i++) {
         const Tekken3OutfitEntry *e = tekken3_outfits_entry((int)id, i);
         if (!e) break;
@@ -276,6 +277,10 @@ static int cards_of(unsigned id, int *cards, uint16_t *buttons, int max) {
         if (c && !c->enabled) continue;
         cards[n] = i; buttons[n] = card_press(id, e->confirm); n++;
     }
+#else
+    /* no mod's cards in the stock Expanded: its entries have no "extra" (local #6) */
+    (void)id; (void)cards; (void)buttons; (void)max;
+#endif
     return n;
 }
 /* A guest's costume c (1..3) whose files only a pack brings: a card names it and the TTT1
