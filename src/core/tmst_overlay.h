@@ -53,10 +53,12 @@ enum {
      * two bands around them. Without them, as any other picture. On the
      * Expanded 1.5.1 (the stock fighters' HD tiles too: fewer free places)
      * narrowed to TMST_OVERLAY_ROOM_W_151, for the Team Battle grid (no big
-     * portraits: the Jukebox's and Tournament Mode's). */
+     * portraits: the Jukebox's and Tournament Mode's). On the Expanded
+     * 1.6.0 (the arcade HUD, issue #37) narrowed to TMST_OVERLAY_ROOM_W_160
+     * and put where the roster's tiles of the pages not on screen are. */
     TMST_OVERLAY_ROOM_FOR_HD = 8
 };
-enum { TMST_OVERLAY_ROOM_W = 576, TMST_OVERLAY_ROOM_W_151 = 384 };
+enum { TMST_OVERLAY_ROOM_W = 576, TMST_OVERLAY_ROOM_W_151 = 384, TMST_OVERLAY_ROOM_W_160 = 256 };
 
 /* Shows `argb` (w x h texels, copied) from the next frame on, until hidden,
  * on the screen rectangle (x, y, dw, dh); dw x dh = w x h draws it 1:1.

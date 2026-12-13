@@ -37,10 +37,28 @@ int tmst_compat_high_vram_effects(int x, int y, int w, int h) {
     return (tekken3_hit_effect_high_vram_used && tekken3_hit_effect_high_vram_used(x, y, w, h)) ||
            wolf_used(x, y, w, h);
 }
+/* Expanded 1.6.0's (issue #37): the arcade HUD (src/tekken3_arcade_hud.c:
+ * its HD cells, the selector's sheets, the board's background and title),
+ * the cinematics' props, the PS2 lasers and weapons, and the roster's own
+ * query. The HUD looks for its places clear of every other user but us. */
+extern int tekken3_arcade_hud_high_vram_used(int x, int y, int w, int h) __attribute__((weak));
+extern int tekken3_cine_props_high_vram_used(int x, int y, int w, int h) __attribute__((weak));
+extern int tekken3_ps2_laser_high_vram_used(int x, int y, int w, int h) __attribute__((weak));
+extern int tekken3_ps2_weapons_high_vram_used(int x, int y, int w, int h) __attribute__((weak));
+extern int tekken3_ttt1_roster_high_vram_used(int x, int y, int w, int h) __attribute__((weak));
+extern int tekken3_ttt1_selector_page(void) __attribute__((weak));
+#define TMST_USED(f) (f && f(x, y, w, h))
 int tmst_compat_high_vram_taken(int x, int y, int w, int h) {
-    return (tekken3_stage_high_vram_used && tekken3_stage_high_vram_used(x, y, w, h)) ||
-           tmst_compat_high_vram_effects(x, y, w, h);
+    return TMST_USED(tekken3_stage_high_vram_used) || tmst_compat_high_vram_effects(x, y, w, h) ||
+           TMST_USED(tekken3_arcade_hud_high_vram_used) || TMST_USED(tekken3_cine_props_high_vram_used) ||
+           TMST_USED(tekken3_ps2_laser_high_vram_used) || TMST_USED(tekken3_ps2_weapons_high_vram_used) ||
+           TMST_USED(tekken3_ttt1_roster_high_vram_used);
 }
+int tmst_compat_roster_query(void) { return tekken3_ttt1_roster_high_vram_used != NULL; }
+int tmst_compat_arcade_hud(void) { return tekken3_arcade_hud_high_vram_used != NULL; }
+int tmst_compat_hud_write(int x, int y, int w, int h) { return TMST_USED(tekken3_arcade_hud_high_vram_used); }
+#undef TMST_USED
+int tmst_compat_selector_page(void) { return tekken3_ttt1_selector_page ? tekken3_ttt1_selector_page() : -1; }
 unsigned tmst_compat_high_vram_generation(void) {
     return tekken3_stage_high_vram_generation ? tekken3_stage_high_vram_generation() : 0;
 }
