@@ -232,10 +232,8 @@ Tekken 2's 23 stages, drawn by the game's stage engine as Tekken 3 arcade's are.
   floor too). Its flashes and thunder come from TTT1 Stages'
   storm (the Expanded's TTT stage packs); without them, there is no lightning.
 - **Writing:** the signs are written in each country's language.
-- **Unknown:** when Unknown fights, Szechwan, Akihabara, the Great Wall, Launch Pad, Kyoto, Arizona and Eternal
-  Darkness have the top of their background trimmed, so that her wolf and the add-on's letters keep their room in the
-  video memory. In every other fight, these stages show the whole background. Hong Kong is always trimmed. In
-  Tournament Mode's team fights, the stage switches when she comes in or leaves.
+- **Unknown:** the Remake's and Performance's stages leave her wolf and the add-on's letters their room in the video
+  memory, so her fights show the same stage, its whole background, as every other fight.
 
 **Performance**
 - **The Remake, lighter:** for slower computers. The setup makes it from the Remake's stages, which stay as they
