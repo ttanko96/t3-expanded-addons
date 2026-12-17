@@ -1,6 +1,6 @@
 # TMST for Tekken 3 Expanded
 
-TMST adds Tournament Mode, classic stages, a costume selector and other optional mods to **[Tekken 3 Expanded](https://github.com/omarma/tekken3-expanded)**. You can enable each mod separately in the launcher's **Mods → TMST** group.
+TMST adds Tournament Mode, classic stages, a costume selector and other optional mods to **[Tekken 3 Expanded](https://github.com/omarma/tekken3-expanded)**. You can enable each mod separately in the launcher's **Mods → TMST** group. Game files are not included!
 
 [Download TMST](https://github.com/ttanko96/t3-expanded-addons/releases/latest) · [Install with ExpandedHub](https://github.com/ttanko96/ExpandedHub/releases/latest) · [Release notes](docs/releases)
 
