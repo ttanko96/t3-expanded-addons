@@ -81,7 +81,7 @@ typedef struct {
     int legacy_variant[TMST_SKIN_LEGACY_MAX];    /* each one's TTT1 variant (5..7) */
 } TmstSkinFacts;
 
-enum { TMST_MOKUJIN = 15, TMST_GON = 17, TMST_ANNA = 18, TMST_DRB = 19, TMST_NATIVES = 21 };
+enum { TMST_EDDY = 8, TMST_KUMA = 11, TMST_MOKUJIN = 15, TMST_GON = 17, TMST_ANNA = 18, TMST_DRB = 19, TMST_NATIVES = 21 };
 /* L5: TTT1's variant 7, the cabinet's random cell's model (Xiaoyu's P8, the green one; the
  * Expanded's F37): no button gives it, so its row is a TTT row on square (the punch costume,
  * the variant's) whose model the core's model hook hands over; number 8 (its file's P8). */
@@ -91,16 +91,25 @@ enum { TMST_RANDOM_CELL = 7 };
 int tmst_skin_rows(const TmstSkinFacts *f, TmstSkinRow *rows, int max);
 /* "TTT P4", "P1", "LEGACY 1", "EXTRA 2", "T5DR P1". */
 void tmst_skin_row_label(const TmstSkinRow *r, char *out, unsigned size);
-/* Team Battle's Random fill (Start on the team grid; the user's request, 2026-12-13): a
- * place's costume among `own` entries of the Expanded's own draw (at least one), then the
- * fighter's `extras` skins, then its `legacies` LEGACY costumes, each entry the same
- * chance. Returns TMST_ROW_EXTRA or TMST_ROW_LEGACY with *index (0..) the one drawn, or
- * -1: the Expanded's own draw. */
-int tmst_skin_fill_pick(int own, int extras, int legacies, unsigned draw, int *index);
+/* Team Battle's Random fill (Start on the team grid; the user's request, 2026-12-13, all of the
+ * rows since 2026-12-19): a place's row among all of the fighter's, whatever CPU COSTUME says,
+ * each the same chance, another add-on's cards too (issue #44). `costume`, the game's for the place:
+ * Panda (Kuma's 1) and Tiger (Eddy's 2) stay themselves, and Kuma and Eddy do not turn into
+ * them. Its index in rows, -1 none. */
+int tmst_skin_fill_row(const TmstSkinRow *rows, int n, unsigned id, unsigned costume, unsigned draw);
 /* CPU COSTUME = RANDOM (the user's request, 2026-12-13): one of a fighter's rows, each the
- * same chance, another add-on's cards left out (only the player's gallery takes them).
+ * same chance, another add-on's cards only with `cards` (issue #44).
  * Returns its index in rows, -1 none. */
-int tmst_skin_random_row(const TmstSkinRow *rows, int n, unsigned draw);
+int tmst_skin_random_row(const TmstSkinRow *rows, int n, int cards, unsigned draw);
+/* A Team Battle's CPU member (issue #43): CPU COSTUME = TEKKEN TAG TOURNAMENT (`ttt`) one of
+ * the fighter's TTT P1 and P2 (T5DR's too), TEKKEN 3 one of its T3 rows, each the same chance.
+ * `costume` as for tmst_skin_fill_row. Its index in rows, -1 none (the Expanded's). */
+int tmst_skin_cpu_row(const TmstSkinRow *rows, int n, int ttt, unsigned id, unsigned costume, unsigned draw);
+
+/* An add-on's guest pack and the game's costume `c` (1..3) of the guest `key` ("Kazuya"):
+ * nonzero when the costume in mods/ttt1 is the pack's (local #9), 0 when it is another's
+ * (the TTT1 import's own). `base`: the game's folder, a slash at its end. */
+int tmst_skin_pack_installed(const char *base, const char *key, unsigned c, const char *folder);
 
 #ifdef __cplusplus
 }

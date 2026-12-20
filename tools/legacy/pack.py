@@ -1,10 +1,11 @@
 """The Legacy costumes' paint pack (the user's, 2026-12-12: "ezek a png-k legyenek titkosítottak"):
 the user's own paint the recipes lay over theirs (per costume its touch-up layers, tileNN, and King's
-LEGACY 1 materials: denim, cream, tie, watch), one file, tools/data/legacy-paint.t2l, opened by the
+LEGACY 1 materials: denim, cream, tie, watch; Yoshimitsu's, Armor King's, Anna's, Kazuya's, Devil's and Wang's models' changes, "model"; Devil's and Wang's textures', "tim"), one file, tools/data/legacy-paint.t2l, opened by the
 player's Tekken 2 disc, as the Remake's picture patches (tools/t2_remake_patch.py) are.
 
 Each layer is an RGBA picture at texel size (alpha 0: the recipe's paint stays), kept as a lossless
-PNG mixed with a key stream; without the disc a layer is noise. With it, the pack opens in memory
+PNG mixed with a key stream (a tile painted over one of the game's holds no picture of it: "stockNN",
+tools/legacy/stock.py); without the disc a layer is noise. With it, the pack opens in memory
 (no plain picture is written), each layer's pixels checked by their SHA-256.
 
 The key: SHA-256 of "TMST legacy paint key" and the bytes of two TIMs the recipes already find on
@@ -125,6 +126,65 @@ def decode(data: bytes, key: bytes) -> dict:
             raise ValueError(f'{p["name"]}: not the picture packed')
         out[p['name']] = img
     return out
+
+
+# --- bytes as a layer (a costume's hand-made model: Yoshimitsu's, Armor King's, Anna's "model"): the difference from the model the
+# recipe makes of the player's own files, so the pack holds no model
+
+PATCH = b'T2LEGD01'
+SHORTEST = 8                             # bytes of the source worth a copy
+
+
+def difference(source: bytes, target: bytes) -> bytes:
+    """What turns source into target: PATCH; both SHA-256s; u32 steps; per step u32 the source's place,
+    u32 bytes copied from it, u32 new bytes after them, the new bytes."""
+    places: dict[bytes, list[int]] = {}
+    for i in range(len(source) - SHORTEST + 1): places.setdefault(source[i:i + SHORTEST], []).append(i)
+    steps, copy, new, i = [], (0, 0), bytearray(), 0
+    while i < len(target):
+        best = (0, 0)
+        for at in places.get(target[i:i + SHORTEST], ())[:256]:
+            n = SHORTEST
+            while i + n < len(target) and at + n < len(source) and source[at + n] == target[i + n]: n += 1
+            if n > best[1]: best = (at, n)
+        if best[1]:
+            steps.append((*copy, bytes(new)))
+            copy, new, i = best, bytearray(), i + best[1]
+        else:
+            new.append(target[i]); i += 1
+    steps.append((*copy, bytes(new)))
+    return PATCH + hashlib.sha256(source).digest() + hashlib.sha256(target).digest() + struct.pack('<I', len(steps)) \
+        + b''.join(struct.pack('<3I', at, n, len(b)) + b for at, n, b in steps)
+
+
+def patched(source: bytes, *changes: bytes) -> bytes:
+    """The target of the difference() made from this source, among `changes` (one per TTT1 import that
+    gives another source; ValueError: none is this one's, or a damaged one)."""
+    if any(c[:8] != PATCH for c in changes): raise ValueError('not a Legacy model\'s difference')
+    mine = hashlib.sha256(source).digest()
+    change = next((c for c in changes if c[8:40] == mine), None)
+    if change is None:
+        raise ValueError('the model is not the one the difference was made from (another TTT1 import or disc?)')
+    out, o = bytearray(), 76
+    for _ in range(struct.unpack_from('<I', change, 72)[0]):
+        at, n, size = struct.unpack_from('<3I', change, o)
+        out += source[at:at + n] + change[o + 12:o + 12 + size]
+        o += 12 + size
+    if hashlib.sha256(out).digest() != change[40:72]: raise ValueError('a damaged model difference')
+    return bytes(out)
+
+
+def as_layer(data: bytes, width: int = 64) -> np.ndarray:
+    """Bytes as an RGBA picture: u32 their length, the bytes, zeros to the last row's end."""
+    raw = struct.pack('<I', len(data)) + data
+    raw += bytes(-len(raw) % (4 * width))
+    return np.frombuffer(raw, np.uint8).reshape(-1, width, 4).copy()
+
+
+def from_layer(img: np.ndarray) -> bytes:
+    raw = np.ascontiguousarray(img, np.uint8).tobytes()
+    n, = struct.unpack_from('<I', raw)
+    return raw[4:4 + n]
 
 
 def read_folder(folder: Path) -> dict:

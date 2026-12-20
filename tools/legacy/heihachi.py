@@ -72,6 +72,7 @@ def tekken2_hakama(ttt1: Path, t2_disc=None, say=print) -> dict[str, bytes]:
     from . import smooth as SM
     data = bytearray((ttt1 / f'{P3}.tim').read_bytes())
     T.encode(data, T.parse(bytes(data)), tekken2_hakama_tiles(bytes(data)))
+    P.over_stock('Heihachi-Legacy-1', ttt1)
     files = {'tim': P.painted('Heihachi-Legacy-1', bytes(data))}      # the user's paint (2026-12-12, the TMST Editor)
     for ext in ('3dm', 'relocs', 'face', 'acc'):
         f = ttt1 / f'{P3}.{ext}'
@@ -305,7 +306,14 @@ def black_dogi(ttt1: Path, t2_disc=None, say=print, young=False) -> dict[str, by
     if faults: raise ValueError(f"BLACK DOGI breaks the engine's rules (stray triangles): {faults[:4]}")
     acc = bytearray(rd(P3, 'acc'))
     struct.pack_into('<H', acc, 8 + 2 * 28, 0xffff)      # bone 20: the hakama's flap, gone
-    tim = P.painted(f'Heihachi-Legacy-{3 if young else 2}', tim)    # the user's paint (2026-12-12, the TMST Editor)
+    costume = f'Heihachi-Legacy-{3 if young else 2}'
+    P.over_stock(costume, ttt1)
+    change = P.layers(costume, 'model').get('model')
+    if change is not None:                               # the user's model fixes (2026-12-18, the TMST Editor: the neck
+        from . import pack, yoshimitsu as Y              # join), the difference from this recipe's model
+        model = pack.patched(model, pack.from_layer(change))
+        relocs = Y.relocs(model)
+    tim = P.painted(costume, tim)                        # the user's paint (2026-12-12; 2026-12-18 the fists; the TMST Editor)
     return {'3dm': model, 'relocs': relocs, 'tim': tim, 'face': face, 'acc': bytes(acc)}
 
 

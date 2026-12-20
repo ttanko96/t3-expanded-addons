@@ -1,11 +1,12 @@
 # Sourced by Setup TMST.sh (Linux, Steam Deck) and Setup TMST.command (macOS),
 # from the add-on's folder: the add-on's setup with the Expanded's own Python
-# (.setup/venv), in its window when Tk and a display are there, else with
+# (setup/tmst_python.sh), in its window when Tk and a display are there, else with
 # questions in the terminal. tmst_main "$@" runs it; a Tekken 2 (or 1) disc given as
 # the first argument is filled in. None of the Expanded's own files change.
 
 TMST_ROOT=$(cd ../.. && pwd)
-TMST_PYTHON="$TMST_ROOT/.setup/venv/bin/python"
+. setup/tmst_python.sh
+tmst_find_python "$TMST_ROOT"
 if [ "$(uname)" = Darwin ]; then
     TMST_SCRIPT=command
 else
@@ -36,7 +37,7 @@ tmst_main() {
         echo "Put it exactly at <Tekken 3 Expanded>/addons/tmst and run this again."
         tmst_pause; return 1
     fi
-    if [ ! -x "$TMST_PYTHON" ] || [ ! -f "$TMST_ROOT/.setup/ready.json" ] || [ ! -f "$TMST_ROOT/build-release/CMakeCache.txt" ]; then
+    if [ -z "$TMST_PYTHON" ] || [ ! -f "$TMST_ROOT/.setup/ready.json" ] || [ ! -f "$TMST_ROOT/build-release/CMakeCache.txt" ]; then
         echo "Tekken 3 Expanded has not been set up yet."
         echo "Run \"Setup Tekken 3.$TMST_SCRIPT\" in $TMST_ROOT first and let it finish"
         echo "(the game starts). Close the game, then run this again."

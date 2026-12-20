@@ -6,7 +6,7 @@
 #     ./"Setup TMST.sh"             (or  bash "Setup TMST.sh")
 #     ./"Setup TMST.sh" <disc>      with your Tekken 2 disc (.cue, .bin or .chd)
 # Steam Deck: run it inside the Distrobox container the Expanded was set up in.
-# It uses the Expanded's .setup/venv and the compilers its setup needs; none
+# It uses the Expanded's own Python and the compilers its setup needs; none
 # of the Expanded's own files change.
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 . setup/tmst_unix.sh

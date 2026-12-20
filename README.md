@@ -4,6 +4,8 @@ TMST adds Tournament Mode, classic stages, a costume selector and other optional
 
 [Download TMST](https://github.com/ttanko96/t3-expanded-addons/releases/latest) · [Install with ExpandedHub](https://github.com/ttanko96/ExpandedHub/releases/latest) · [Release notes](docs/releases)
 
+**Have an idea?** Share it in the discussions: [Future content](https://github.com/ttanko96/t3-expanded-addons/discussions/54) · [Costume ideas](https://github.com/ttanko96/t3-expanded-addons/discussions/53)
+
 ## Tekken 1 and Tekken 2 stages
 
 TMST imports all 11 Tekken 1 stages and all 23 Tekken 2 stages from your disc images. Enable **Arcade Stages** and the **Stages** option in the corresponding TMST content pack. In VS or Practice, enable **Stage Select**, choose **TEKKEN 1** or **TEKKEN 2** on the **STAGE** line, then press Down to pick a stage.
@@ -13,7 +15,7 @@ The Tekken 1 stages use their original floors and layered backgrounds. For Tekke
 | Version | What changes |
 | --- | --- |
 | Classic | Uses the panoramas and floors from the Tekken 2 disc. |
-| Remake | Adds newly painted backgrounds, scenery and animation to all 23 stages.  |
+| Remake | Adds newly painted backgrounds, scenery and animation to all 23 stages. |
 | Performance | Uses the remake backgrounds without additional objects and effects. |
 
 The remakes also require the arcade file `tekken3.zip` used by Expanded’s setup. Without it, the Tekken 2 stages use the Classic version.
@@ -36,9 +38,9 @@ Each tournament has its own final. In Tekken 2 you face Kazuya and then Devil. I
 
 Press a face button on the character select screen to open the fighter’s **Costume** panel. It lists their unlocked Tekken 3 outfits, Tekken Tag outfits and skins from enabled packs. With Expanded’s **TTT1 Characters** installed, the panel shows the fighter wearing the selected outfit. Extra skins from Expanded and other packs require the **OpenGL** renderer.
 
-### Legacy Costume Pack 1
+### Legacy Costume Pack
 
-The pack adds 13 outfits to the Skin Selector. Enable **Legacy Costume Pack** under **TMST / Skin Selector**. It uses Expanded’s TTT1 character models. King’s three outfits and Nina’s dress also require your Tekken 2 disc.
+The pack adds 19 outfits to the Skin Selector. Enable **Legacy Costume Pack** under **TMST / Skin Selector**. It uses Expanded’s TTT1 character models. King’s three outfits, Nina’s dress and the Yoshimitsu, Armor King, Anna, Kazuya, Devil and Wang outfits also require your Tekken 2 disc. The dragon on Wang’s back comes from your Tekken 1 disc; without it, he keeps his Tekken Tag dragon.
 
 | Fighter | Legacy 1 | Legacy 2 | Legacy 3 |
 | --- | --- | --- | --- |
@@ -50,10 +52,16 @@ The pack adds 13 outfits to the Skin Selector. Enable **Legacy Costume Pack** un
 | Michelle | Tekken 1 P2 |  |  |
 | Ganryu | Tekken 1 P2 |  |  |
 | Nina | Tekken 2 P1 |  |  |
+| Yoshimitsu | Tekken 2 P1 |  |  |
+| Armor King | Tekken Tag P3 |  |  |
+| Anna | Tekken 1 FMV |  |  |
+| Kazuya | Tekken 1 P2 |  |  |
+| Devil | Devil Kazuya |  |  |
+| Wang | Tekken 1 P1 |  |  |
 
 ## Jukebox and Photo Mode
 
-**Jukebox** assigns music per fighter. During a match, the opponent’s track plays regardless of the stage. Fighters without an assigned track use the usual stage music. The track list depends on your game files. The Tekken 2 disc includes ten Tekken 1 stage themes alongside its own soundtrack. Tekken 1 disc will add the remaining songs. Tekken Tag Tournament and Tekken 5 Dark Resurrection music come from the files supplied to Expanded’s setup.
+**Jukebox** assigns music per fighter. During a match, the opponent’s track plays regardless of the stage. Fighters without an assigned track use the usual stage music. The track list depends on your game files. The Tekken 2 disc includes ten Tekken 1 stage themes alongside its own soundtrack. A Tekken 1 disc adds the remaining songs. Tekken Tag Tournament and Tekken 5 Dark Resurrection music come from the files supplied to Expanded’s setup.
 
 **Photo Mode** opens from **Photo** in the pause menu, or with **Select** while paused in Practice. Use the D-pad to move the camera, **L2/R2** to zoom and **Start** to adjust focus, blur, filters and frames. **△** hides the HUD and **✕** saves a PNG at the renderer’s resolution. Desktop photos are saved in `addons/tmst/screenshots/`. OpenGL supports the full preview. On Vulkan, the panel text and exact filter preview are unavailable.
 
@@ -61,11 +69,11 @@ The pack adds 13 outfits to the Skin Selector. Enable **Legacy Costume Pack** un
 
 TMST installs into an existing copy of **[Tekken 3 Expanded](https://github.com/omarma/tekken3-expanded)**. Run Expanded’s own setup first and check that the game starts, then close it before installing the add-on. Allow about **1 GB** of free space for the music and other files that TMST prepares on your computer.
 
-Your **Tekken 1** and **Tekken 2** disc images are optional. If you have them, setup can import the stages and music from each game. The Tekken 2 disc also supplies material for the Legacy Costume Pack. You can add either disc later by running setup again.
+Your **Tekken 1** and **Tekken 2** disc images are optional. If you have them, setup can import the stages and music from each game. The Tekken 2 disc also supplies material for the Legacy Costume Pack, and the Tekken 1 disc supplies the dragon on Wang’s Legacy outfit. You can add either disc later by running setup again.
 
 ### Windows with ExpandedHub
 
-On Windows, [ExpandedHub](https://github.com/ttanko96/ExpandedHub/releases/latest) handles the download, setup and rebuild. It can also update TMST in the same installation later. Also the Hub is capable of making the APK
+On Windows, [ExpandedHub](https://github.com/ttanko96/ExpandedHub/releases/latest) handles the download, setup and rebuild. It can also update TMST in the same installation later and build the Android APK.
 
 1. Open **Tekken 3 Expanded** in the hub. Install it there, or link the copy you already use.
 2. If you want the Tekken 1 or Tekken 2 content, add your disc images under **Settings → ISO Management**.

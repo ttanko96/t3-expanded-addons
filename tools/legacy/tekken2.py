@@ -131,3 +131,68 @@ def king_tiles(disc: Path) -> dict[str, np.ndarray]:
         if tim is None: raise ValueError(f'{disc.name}: King\'s Tekken 2 {name} not found (another version of the disc?)')
         out[name] = T.decode(tim, T.parse(tim)[0])
     return out
+
+
+# Yoshimitsu's first costume (the user's, 2026-12-17: LEGACY 1, TEKKEN 2, tools/legacy/yoshimitsu.py): his model
+# and his textures, two entries of TEKKEN2.BNS (122 and 125 of the European disc), each found like the tiger.
+YOSHIMITSU_MODEL = (bytes.fromhex('030000001c0000004c6d0000686d0000a80b00001079000068010000'), 31352, 'f686c7421ae37cebdeb0afd312e2fbb7db5b99fb3bb5cf786ad88116bc597fbf')
+YOSHIMITSU_TEXTURES = (bytes.fromhex('10000000090000000c0200000000000000010100'), 29128, '232638898e361292708075b671822ccb47ae39212967082f70c74cfcbffb078c')
+MODEL_BONES, HEAD_BONE, MESH_BONES = 0x1c, 2, range(1, 18)   # the bone records' place; the head's; those with a mesh
+
+
+def _bone_faces(m: bytes, bone: int) -> list[tuple]:
+    """A bone's faces: [(corners (vertex, u, v), normal, (texture page, palette))]. The model: 25 bone
+    records of 32 bytes (vertices, faces, UVs: offsets from the records, 0 none); u32 1, u32 n,
+    n * 4 s16; u32 triangles, (3 corners, 0, normal), u32 quads, (4 corners, normal); u32 1, then alike
+    3 and 4 (u, v, field) a face, the palette on the first corner, the texture page on the second."""
+    vtx, fc, uv = struct.unpack_from('<3i', m, MODEL_BONES + 32 * bone)
+    if not vtx: return []
+    a, f, u = MODEL_BONES + vtx, MODEL_BONES + fc, MODEL_BONES + uv + 4
+    verts = [struct.unpack_from('<3h', m, a + 8 + 8 * k) for k in range(struct.unpack_from('<i', m, a + 4)[0])]
+    out = []
+    for corners in (3, 4):
+        n, = struct.unpack_from('<i', m, f)
+        f, u = f + 4, u + 4
+        for _ in range(n):
+            uvs = [struct.unpack_from('<2BH', m, u + 4 * j) for j in range(corners)]
+            out.append(([(verts[m[f + j]], *uvs[j][:2]) for j in range(corners)], struct.unpack_from('<3h', m, f + 4),
+                        (uvs[1][2], uvs[0][2])))
+            f, u = f + 12, u + 4 * corners
+    return out
+
+
+def _page(textures: bytes, tpage: int, clut: int) -> np.ndarray:
+    """256 x 128 texels of a texture page with one palette (RGBA). The images and the palettes lie in a
+    VRAM each: their places are relative to where the game loads them, and overlap as they are."""
+    image, colours = np.zeros((512, 1024), np.uint16), np.zeros((512, 1024), np.uint16)
+    for t in T.parse(textures):
+        x, y, w, h = t.rect
+        image[y:y + h, x:x + w] = np.frombuffer(textures, '<u2', w * h, t.image_at).reshape(h, w)
+        cx, cy = t.clut_xy
+        colours[cy, cx:cx + t.clut_w] = T.palette(textures, t)
+    x, y, eight = (tpage & 15) * 64, (tpage >> 4 & 1) * 256, tpage >> 7 & 3
+    words = image[y:y + 128, x:x + (128 if eight else 64)]
+    index = np.stack([words & 255, words >> 8], -1) if eight else np.stack([words >> s & 15 for s in (0, 4, 8, 12)], -1)
+    c = colours[clut >> 6, (clut & 63) * 16:][:256 if eight else 16][index.reshape(128, 256)].astype(int)
+    rgb = np.stack([c >> s & 31 for s in (0, 5, 10)], -1) << 3
+    return np.concatenate([rgb | rgb >> 5, np.where(c == 0, 0, 255)[..., None]], -1).astype(np.uint8)
+
+
+def yoshimitsu_head(disc: Path) -> tuple[list, dict[int, np.ndarray]]:
+    """His Tekken 2 head: its triangles [(corners (vertex, u, v), page)], wound as their normals point, and
+    the pages they draw {page: RGBA}. A page's number: its place among all the model's."""
+    with open_disc(disc) as d:
+        bns = d.read_file(BNS)
+    if not bns: raise ValueError(f'{disc.name}: no {BNS}')
+    model, textures = _find(bns, *YOSHIMITSU_MODEL), _find(bns, *YOSHIMITSU_TEXTURES)
+    if model is None or textures is None:
+        raise ValueError(f'{disc.name}: Yoshimitsu\'s Tekken 2 model not found (another version of the disc?)')
+    mats = sorted({mat for b in MESH_BONES for _, _, mat in _bone_faces(model, b)})
+    faces = []
+    for corners, normal, mat in _bone_faces(model, HEAD_BONE):
+        for tri in ((0, 1, 2), (1, 3, 2))[:len(corners) - 2]:
+            t = [corners[j] for j in tri]
+            a, b, c = (np.array(p[0], int) for p in t)
+            if np.dot(np.cross(b - a, c - a), normal) > 0: t = [t[0], t[2], t[1]]    # (the bone's frame is mirrored)
+            faces.append((t, mats.index(mat)))
+    return faces, {k: _page(textures, *mats[k]) for k in sorted({k for _, k in faces})}

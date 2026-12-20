@@ -77,7 +77,7 @@ from tekken2_disc import REGIONS  # noqa: E402
 OUT = 'addons/tmst/workspace/t2-stages'
 CLASSIC, PREVIEW = 'classic', 'preview'
 # Increase whenever the packs this writes change: the setup makes them again.
-VERSION = 7
+VERSION = 11
 
 BNS_FILE, BNS_TABLE, BNS_ENTRIES = 'TEKKEN2/TEKKEN2.BNS', 0x964, 400
 GROUP0, GROUP = 24, 16                      # a fighter's group of BNS entries
@@ -113,8 +113,10 @@ FIGHTER_OF = {21: 0, 3: 1, 9: 2, 8: 3, 11: 4, 4: 5, 7: 6, 19: 7, 1: 8, 6: 9, 13:
 # bottom 160: the panorama's last row ends at y 160 at a level camera, its
 # ground on the floor's far edge (headless, 2026-11-03: yoff -96 for the 8
 # rows of most; the taller Church, Forest and Launch Pad the same way).
+# #38: leave a full floor cell beyond Hong Kong's lights at the opening
+# camera. Taller rows keep the skyline high as the wall moves back.
 DEFAULT = dict(places=list(range(PLACES)), repeat=2, bottom=160, pitch=144, skirt=True,
-               wall=dict(radius=800, height=74))
+               wall=dict(radius=1080, height=114))
 # Rows under the panorama, to below the screen: a frame the floor misses (the
 # game's drawing rate changing, pausing) shows the ground's colour there, not
 # black (the user's, 2026-11-03); issue #38 (2026-12-07): its own ground run on
@@ -593,13 +595,19 @@ def blend_section(st: dict, vram: Vram) -> bytes | None:
 
 GT4_HEADER, GT4_KIND, GT4_CODE, GT4_CULL = 0x3D010A0C, 4, 0x3C, 2      # tools/arcade_stages decode.KINDS
 WALL_SLOT = 15                              # OT A's slot drawn first (the farthest)
+WALL_FOOT = -5                              # cancel tile_matrix's STAGE_Y (+50 world units)
+# #38: index of the first column to the right of screen centre at round
+# start, measured on the Classic strips. Most start halfway across.
+# Church and Forest start at 384 texels, London at 512. Launch Pad's
+# custom places already put the shuttle across the wrap.
+WALL_START = {4: 6, 7: 6, 13: 0, 18: 8}
 
 
 def wall_tiles(st: dict, vram: Vram) -> bytes:
     """TILE: the panorama on the inside of a ring round the fighters, as
     Tekken 3's PlayStation stages hang theirs (issue #38): its foot on the
-    ground, "radius" (world / 10) inside the floor's square however it is
-    turned and moved, so the floor's edge and its corners stay behind it;
+    ground, "radius" (world / 10) inside the floor's square at a level
+    camera even after snapping, so the wall covers the moving edge;
     "height" its rows' (world / 10); its faces, the panorama's columns "repeat"
     times round, each cell a GT4 of the cell's own slot and palette (no
     texture of its own). The stage follows the fighters' midpoint (the
@@ -609,6 +617,7 @@ def wall_tiles(st: dict, vram: Vram) -> bytes:
     radius, height, turn = spec['radius'], spec['height'], spec.get('turn', 0.0)
     cols, rows = len(pano[0]), len(pano)
     ring = cols * lay['repeat']
+    start = WALL_START.get(st['stage'], cols // 2)
     step = -1 if spec.get('mirror') else 1
     tiles = [([], {}) for _ in range(256)]          # (prims, vertex index)
     for k in range(ring):
@@ -620,10 +629,11 @@ def wall_tiles(st: dict, vram: Vram) -> bytes:
         c, r = int((mx + 8 * TILE_SIZE) // TILE_SIZE), int((mz + 8 * TILE_SIZE) // TILE_SIZE)
         prims, verts = tiles[16 * r + c]
         for row in range(rows):
-            idx, colours = pano[row][k % cols]
+            idx, colours = pano[row][(start + k) % cols]
             x, y = vram.slot(doubled(idx))
             clut = vram.clut(colours)
-            top, foot = -height * (rows - row), -height * (rows - row - 1)
+            foot = WALL_FOOT - height * (rows - row - 1)
+            top = foot - height
             corners = [(x0, top, z0), (x1, top, z1), (x0, foot, z0), (x1, foot, z1)]
             vi = []
             for cx, cy, cz in corners:
@@ -692,7 +702,10 @@ def build_with(st: dict) -> bytes:
     if fade:
         sections.append((b'T2BL', fade))
     if st['layout'].get('mirror'):
-        sections.append((b'T2MR', struct.pack('<6i', *st['layout']['mirror'])))
+        # #38: centre the Classic mirror on the opening camera. Remake
+        # reads the shared layout's original five-degree angle separately.
+        radius, _, width, top, bottom, panels = st['layout']['mirror']
+        sections.append((b'T2MR', struct.pack('<6i', radius, 0, width, top, bottom, panels)))
     head = 16 + 12 * len(sections)
     table, body, off = b'', b'', head
     for sid, data in sections:

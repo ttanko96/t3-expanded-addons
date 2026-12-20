@@ -1,6 +1,7 @@
 /* tmst.tournament: the opponents' costume from the player's button
  * (tmst_tournament_costume.h). */
 #include "tmst_tournament_costume.h"
+#include "tmst_tournament_pools.h"
 #include <string.h>
 
 enum { LP, LK, RP, RK, START };
@@ -95,4 +96,31 @@ TmstCostume tmst_costume_guest_cat(int cat, int number, unsigned have, int extra
     if (costume && !(have >> costume & 1)) costume = 0;
     c.costume = costume;
     return c;
+}
+
+int tmst_costume_boss(int t, const char *who, int *cat, int *number) {
+    static const struct { int t; const char *who; int cat, number; } bosses[] = {
+        {TMST_TOURNEY_T1, "heihachi", TMST_CAT_LEGACY, 3},
+        {TMST_TOURNEY_T2, "kazuya", TMST_CAT_TTT, 1}, {TMST_TOURNEY_T2, "devil", TMST_CAT_LEGACY, 1},
+        {TMST_TOURNEY_T3, "ogre", TMST_CAT_TTT, RP + 1}, {TMST_TOURNEY_T3, "trueogre", TMST_CAT_TTT, RP + 1},
+        {TMST_TOURNEY_TTT, "unknown", TMST_CAT_TTT, 1}};
+    for (unsigned i = 0; who && i < sizeof bosses / sizeof *bosses; i++)
+        if (bosses[i].t == t && !strcmp(bosses[i].who, who)) { *cat = bosses[i].cat; *number = bosses[i].number; return 1; }
+    return 0;
+}
+
+int tmst_costume_intro_path(const char *path, const char *who, TmstCostume c, char *out, unsigned size) {
+    static const char mark[] = "-Native-TTT1-arcade-P";
+    const char *at = path && who ? strstr(path, mark) : NULL;
+    size_t w = who ? strlen(who) : 0, n = path ? strlen(path) : 0;
+    if (!at || !w || c.ps1 || c.variant < 0 || c.variant > 7 || (size_t)(at - path) <= w || n >= size) return 0;
+    const char *name = at - w;
+    if (name[-1] != '/' && name[-1] != '\\') return 0;
+    for (size_t i = 0; i < w; i++) if ((name[i] >= 'A' && name[i] <= 'Z' ? name[i] - 'A' + 'a' : name[i]) != who[i]) return 0;
+    size_t digit = (size_t)(at - path) + sizeof mark - 1;
+    int asked = c.costume >= 2 ? START : (int)c.costume;
+    if (path[digit] != '1' + asked || path[digit + 1] != '.' || c.variant == asked) return 0;
+    memcpy(out, path, n + 1);
+    out[digit] = (char)('1' + c.variant);
+    return 1;
 }

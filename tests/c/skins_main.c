@@ -34,8 +34,12 @@ int main(int argc, char **argv) {
         int n = tmst_skin_rows(&f, rows, TMST_SKIN_ROWS_MAX);
         /* TMST_RANDOM=<draws>: instead of the rows, RANDOM's row of each draw 0..draws-1 */
         const char *draws = getenv("TMST_RANDOM");
+        /* TMST_CPU=ttt|t3 (with TMST_RANDOM): a Team Battle's CPU member's row instead, fill: the Random fill's, cards: RANDOM's with the add-ons' cards; TMST_COSTUME the place's */
+        const char *cpu = getenv("TMST_CPU"), *place = getenv("TMST_COSTUME");
         for (unsigned d = 0; draws && d < (unsigned)atoi(draws); d++) {
-            int i = tmst_skin_random_row(rows, n, d);
+            int i = cpu && !strcmp(cpu, "fill") ? tmst_skin_fill_row(rows, n, f.id, place ? (unsigned)atoi(place) : 0, d)
+                  : cpu && *cpu && strcmp(cpu, "cards") ? tmst_skin_cpu_row(rows, n, !strcmp(cpu, "ttt"), f.id, place ? (unsigned)atoi(place) : 0, d)
+                                : tmst_skin_random_row(rows, n, cpu && !strcmp(cpu, "cards"), d);
             char label[16] = "-";
             if (i >= 0) tmst_skin_row_label(&rows[i], label, sizeof label);
             printf("%s\n", label);
@@ -47,13 +51,10 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
-    if (argc == 6 && !strcmp(argv[1], "fill")) {    /* fill <own> <extras> <legacies> <draws>: each draw 0..draws-1 */
-        for (unsigned d = 0; d < (unsigned)atoi(argv[5]); d++) {
-            int index, kind = tmst_skin_fill_pick(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), d, &index);
-            printf("%s %d\n", kind == TMST_ROW_EXTRA ? "EXTRA" : kind == TMST_ROW_LEGACY ? "LEGACY" : "OWN", index);
-        }
+    if (argc == 6 && !strcmp(argv[1], "packs")) {   /* packs <game dir/> <key> <costume> <folder>: is the installed costume the pack's */
+        printf("%d\n", tmst_skin_pack_installed(argv[2], argv[3], (unsigned)atoi(argv[4]), argv[5]));
         return 0;
     }
-    fprintf(stderr, "usage: rows id guest third rp variants guest_files start_busy | fill own extras legacies draws\n");
+    fprintf(stderr, "usage: rows id guest third rp variants guest_files start_busy\n");
     return 2;
 }

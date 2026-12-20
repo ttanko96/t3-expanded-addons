@@ -112,4 +112,7 @@ foreach(_s IN LISTS TMST_STAGED)
     list(GET _parts 1 _to)
     tekken3_addon_stage(FROM "${TMST_DIR}/${_from}" TO "${_to}")
 endforeach()
+# The import's guest costumes, for the Jarkins add-on to put back (local #14).
+include("${TMST_DIR}/dev/tmst_guest_stock.cmake")
+tmst_keep_guest_stock("${CMAKE_SOURCE_DIR}" "${TMST_DIR}/workspace/guest-stock" "${CMAKE_BINARY_DIR}/jarkins-stock")
 message(STATUS "TMST ${TMST_VERSION} (add-on hook ${TEKKEN3_ADDON_API}): at ${_rev}; features: ${_features}")

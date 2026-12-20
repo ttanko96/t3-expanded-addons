@@ -479,8 +479,16 @@ static const double SEMITONES_UP = 1.189207115002721;  /* 2^(3/12) */
  * heard at Practice's start: the user's report, 2026-11-15), left as it is.
  * The cries: the voice dispatcher 0x80040C90 (back to 0x80040D40) and the KO
  * cry's two echoes of the task 0x800744E0 (0x80074594, 0x80074604: back to
- * 0x800745DC, 0x8007464C). */
-static int cry_caller(uint32_t back) {
+ * 0x800745DC, 0x8007464C). In a replay the other cries echo too (issue #41):
+ * the task 0x80074668 plays them again, quieter, on voices 16..23
+ * (0x80074750: back to 0x800747C4). The events' sounds (0x80040DF4) echo
+ * through the same task, some from the player's own bank and not raised
+ * themselves: told apart by the channel of the task's own key (+0x44; the
+ * call's key has another), 6 for every cry, never for those. The task is
+ * the caller's s0, kept at sound_play's sp + 0x20. */
+static int cry_caller(uint32_t sp) {
+    uint32_t back = psx_mod_read_word(sp + 0x34);
+    if (back == 0x800747c4u) return (psx_mod_read_word(psx_mod_read_word(sp + 0x20) + 0x44) >> 10 & 15u) == 6;
     return back == 0x80040d40u || back == 0x800745dcu || back == 0x8007464cu;
 }
 
@@ -493,7 +501,7 @@ void __wrap_func_800885D8(CPUState *cpu) {
     uint32_t v = cpu->gpr[4] & 0xffffu;
     if ((cpu->pc == 0 || cpu->pc == 0x800885d8u) && v < 24) {
         int own = cpu->gpr[31] == SOUND_PLAY_RETURN && (cpu->gpr[19] & OWN_BANK) == OWN_BANK && size_now() != OFF &&
-                  cry_caller(psx_mod_read_word(cpu->gpr[29] + 0x34));
+                  cry_caller(cpu->gpr[29]);
         if (own) pending |= 1u << v; else pending &= ~(1u << v);
         static unsigned shown;                                /* bench: the first few */
         if (own && dump == 2 && shown < 60) { shown++; tmst_log("tekken2: big head voice: key %04X on SPU voice %u, sound_play from %08X", cpu->gpr[19] & 0xffffu, v, psx_mod_read_word(cpu->gpr[29] + 0x34)); }

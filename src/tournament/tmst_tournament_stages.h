@@ -33,7 +33,8 @@ int tmst_t1_tourney_stage(const char *key, int drawn, int *stage);
 
 /* Tournament t's music against `key` on its stage (kind and number from
  * tmst_tourney_stage), the Console pieces (the user's choice, 2026-11-06):
- * T1 and T2 the Tekken 2 stage's piece (T1 on a Tekken 1 stage, TMST_TSTAGE_T1,
+ * T1 and T2 the Tekken 2 stage's piece (T1's Heihachi, its boss, Tekken 2's
+ * sub-boss piece: issue #42; T1 on a Tekken 1 stage, TMST_TSTAGE_T1,
  * that stage's: tmst_t1_stage_music, "t1-console"), T3 the fighter's own theme (the disc's XA), TTT the TTT stage's
  * piece. The Jukebox's file or XA name ("t2-paul.bgm", "xa-42"), its
  * category in *cat ("t2-console", "t3-console", "ttt-console"); NULL none.
@@ -44,6 +45,10 @@ const char *tmst_tourney_music(int t, const char *key, int kind, int stage, int 
 /* A Tekken 2 stage's piece (0..22: its owner's theme), Console or Arcade;
  * the tournaments' and the STAGE line's (src/tekken2/tmst_tekken2_stages.c). */
 const char *tmst_t2_stage_music(int stage, int arcade);
+/* The same on the stage `key` brought (the tournaments, the STAGES row): Alex's
+ * own on Kuma's Hills, Roger's beach piece, as in Tekken 2 (issue #40). key
+ * NULL: the stage's. */
+const char *tmst_t2_fighter_music(const char *key, int stage, int arcade);
 /* A Tekken 1 stage's piece (0..10, the stage files' order: Windermere ..
  * Chicago), Console or Arcade: the Jukebox's TEKKEN 1 lists' (t1-console /
  * t1-arcade; the Tekken 2 disc's Tekken 1 themes and Venezia, the Tekken 1

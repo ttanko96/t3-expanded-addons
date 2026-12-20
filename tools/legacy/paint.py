@@ -249,6 +249,14 @@ def open_layers(disc, say=print) -> dict:
     return LAYERS
 
 
+def over_stock(costume: str, ttt1) -> None:
+    """The costume's tiles drawn over the game's own (tools/legacy/stock.py), whole again from the player's
+    TTT1 import: a recipe's first step (ValueError: another import, the costume is left out)."""
+    global LAYERS
+    from . import stock
+    if LAYERS: LAYERS = stock.joined(LAYERS, ttt1, costume)
+
+
 def _layers() -> dict:
     if LAYERS is not None: return LAYERS
     from . import pack
@@ -266,6 +274,15 @@ def layer(costume: str, name: str) -> np.ndarray:
     got = _layers().get(f'{costume}/{name}')
     if got is None: raise ValueError(f'the paint pack has no {costume}/{name} (no Tekken 2 disc?)')
     return got
+
+
+def made(costume: str, name: str, source: bytes) -> bytes:
+    """The user's file from the recipe's `source` and the costume's difference (pack.patched): the layer
+    `name`, or `name`-2, `name`-3...: the same file from another version of the TTT1 import (the Expanded's
+    version 32 moved swinging pieces to bones of their own; tools/legacy_paint_pack.py rebase)."""
+    from . import pack
+    changes = [layer(costume, name), *layers(costume, f'{name}-').values()]
+    return pack.patched(source, *(pack.from_layer(c) for c in changes))
 
 
 def painted(costume: str, tim: bytes, prefix: str = 'tile') -> bytes:

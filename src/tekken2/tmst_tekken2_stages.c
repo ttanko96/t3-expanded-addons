@@ -576,8 +576,17 @@ FILE *tmst_t2bh_fopen(const char *path, const char *mode) __attribute__((weak));
 /* The Legacy Costume Pack (src/legacy/tmst_legacy.c): a costume's file, ours;
  * NULL: as it is. */
 FILE *tmst_legacy_fopen(const char *path, const char *mode) __attribute__((weak));
+/* A guest's costume card of another add-on, drawn (src/skins/tmst_skins.c, issue #44): the same. */
+FILE *tmst_skins_card_fopen(const char *path, const char *mode) __attribute__((weak));
+/* A tournament's boss intro (src/tournament/tmst_tournament.c): the boss's own costume's file. */
+extern const char *tmst_tournament_intro_file(const char *path, char *out, unsigned size) __attribute__((weak));
 
 FILE *__wrap_fopen(const char *path, const char *mode) {
+    char boss[4200];
+    if (tmst_tournament_intro_file && path && mode && mode[0] == 'r') {
+        const char *own = tmst_tournament_intro_file(path, boss, sizeof boss);
+        if (own) path = own;
+    }
     if (tmst_t2bh_fopen) {
         FILE *raised = tmst_t2bh_fopen(path, mode);
         if (raised) return raised;
@@ -585,6 +594,10 @@ FILE *__wrap_fopen(const char *path, const char *mode) {
     if (tmst_legacy_fopen) {
         FILE *legacy = tmst_legacy_fopen(path, mode);
         if (legacy) return legacy;
+    }
+    if (tmst_skins_card_fopen) {
+        FILE *card = tmst_skins_card_fopen(path, mode);
+        if (card) return card;
     }
     int n = path && mode && mode[0] == 'r' ? t3_pack(path) : -1;
     if (n < 0) return __tmst_chain_fopen(path, mode);
@@ -904,6 +917,7 @@ int __wrap_tekken3_stage_ttt_stage(void) { return our_fight() ? -1 : __real_tekk
 enum { TTT_UNKNOWN = 14, TTT_EDDY_A = 13, TTT_LAST_ARENA = 12, OGRE_ARENA = 6, EDDY_ARENA = 10 };
 static int forced_mode = -1, forced_source, forced_ttt, forced_arena, forced_held;
 static int option_mode = -1;             /* the fight's stage GAME OPTION's STAGES row's (TEKKEN 2, RANDOM's lot): its mode */
+static char option_key[32];              /* ... and the fighter who brought it (its music, issue #40) */
 static void force(unsigned mode, int kind, int stage, const char *whose) {
     int ttt = kind == TMST_TSTAGE_TTT && tekken3_arcade_stages_source_ready(TEKKEN3_STAGE_TTT);
     forced_mode = (int)mode; forced_held = 1;
@@ -1002,7 +1016,8 @@ int tmst_tekken2_fight_music(const char **key, const char **cat, const char **na
     } else {
         *key = "t2-stage";
         *cat = arcade ? "t2-arcade" : "t2-console";
-        *name = tmst_t2_stage_music(fight, arcade);
+        /* the STAGES row's: the fighter's own there (Alex's, issue #40); the STAGE line's: the stage's */
+        *name = tmst_t2_fighter_music(option_mode >= 0 ? option_key : NULL, fight, arcade);
     }
     return *name != NULL;
 }
@@ -1043,7 +1058,15 @@ int __wrap_tekken3_stage_select_choice(unsigned mode, int *source, int *ttt_stag
  * room for more); it calls the two hooks below for every row. */
 int tmst_game_options_add(const char *name, const char *const *labels, unsigned count,
                           unsigned value, unsigned default_value, unsigned modes);
-void __real_tekken3_stage_source_decide(unsigned mode, int player, const char *guest, int arena);
+/* After 1.6.0 the decision is given the guest's own TTT stage too (-1 none): handed on as it came. */
+#ifdef TMST_HAS_STAGE_DECIDE_GUEST_STAGE
+#define GUEST_STAGE_PARAM int guest_stage,
+#define GUEST_STAGE_ARG guest_stage,
+#else
+#define GUEST_STAGE_PARAM
+#define GUEST_STAGE_ARG
+#endif
+void __real_tekken3_stage_source_decide(unsigned mode, int player, const char *guest, GUEST_STAGE_PARAM int arena);
 int __real_tekken3_stage_source_load_arena(void);
 
 enum { DEMO_MODE = 6, LOADING_SCREEN = 11, FIGHTERS = 0x800add5c, COSTUMES = 0x800add98, HUMANS = 0x800ae1f8,
@@ -1152,14 +1175,14 @@ static int random_lot(const char *key, int school, int *stage) {
     return kinds[r];
 }
 
-void __wrap_tekken3_stage_source_decide(unsigned mode, int player, const char *guest, int arena) {
+void __wrap_tekken3_stage_source_decide(unsigned mode, int player, const char *guest, GUEST_STAGE_PARAM int arena) {
     /* decided again (Team Battle's member swapped in): ours undone first */
     if (option_mode >= 0) { fight = fight_mode = -1; moving = line_fight = 0; forced_mode = -1; forced_held = 0; option_mode = -1; }
     int g = option_game(), lot = g < 0 && their_on_random(), s, t, a;
     if ((g < 0 && !lot) || !(mode <= PRACTICE || mode == DEMO_MODE) || player < 0 || player > 1 ||
         __wrap_tekken3_stage_select_choice(mode, &s, &t, &a)) {
         opt_continuing = 0;
-        __real_tekken3_stage_source_decide(mode, player, guest, arena);
+        __real_tekken3_stage_source_decide(mode, player, guest, GUEST_STAGE_ARG arena);
         return;
     }
     const char *key = guest ? guest : native_key(player);
@@ -1178,11 +1201,12 @@ void __wrap_tekken3_stage_source_decide(unsigned mode, int player, const char *g
         /* a Tekken 2 or Tekken 1 stage its own music (line_fight) */
         fight = kind == TMST_TSTAGE_T1 ? T1_FIRST + stage : stage;
         fight_mode = (int)mode; moving = 1; line_fight = 1; option_mode = (int)mode;
+        snprintf(option_key, sizeof option_key, "%s", key ? key : "");
         fight_extras();
     } else if (kind == TMST_TSTAGE_T3 || kind == TMST_TSTAGE_TTT) {
         force(mode, kind, stage, "STAGES row"); option_mode = (int)mode;
     }
-    __real_tekken3_stage_source_decide(mode, player, guest, arena);
+    __real_tekken3_stage_source_decide(mode, player, guest, GUEST_STAGE_ARG arena);
 }
 /* The arena the roster loads for it (and gives a guest). */
 int __wrap_tekken3_stage_source_load_arena(void) {

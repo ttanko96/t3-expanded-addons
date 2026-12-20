@@ -39,6 +39,10 @@ int tmst_tournament_fight_stage(unsigned mode, int *stage);
  * key, the Jukebox category ("t2-console" ...) and piece ("t2-paul.bgm",
  * "xa-42"); 0 none. Asked from src/jukebox/tmst_jukebox.c. */
 int tmst_tournament_fight_music(const char **key, const char **cat, const char **name);
+/* A file the Expanded opens during a tournament's boss intro: the same of the
+ * boss's own costume (the Legacy Costume Pack's, issue #42), written to `out`;
+ * NULL as it is. Asked from src/tekken2/tmst_tekken2_stages.c's fopen. */
+const char *tmst_tournament_intro_file(const char *path, char *out, unsigned size);
 /* src/tekken2/tmst_tekken2_stages.c: a VS or Practice fight on a Tekken 2
  * stage from the STAGE line, its own piece the same way (key "t2-stage",
  * "t2-console" or "t2-arcade" by OPTION's music mode); 0 none. Asked from

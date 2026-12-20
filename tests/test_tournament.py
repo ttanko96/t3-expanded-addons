@@ -247,7 +247,7 @@ class TournamentTest(unittest.TestCase):
         self.assertEqual(set(self.music(4, everyone).values()), {'-/-'})
         self.assertEqual(self.music(0, ['paul', 'wang']), {'paul': 't2-console/t2-paul.bgm', 'wang': 't2-console/t2-wang.bgm'})
         self.assertEqual(self.music(1, ['alex', 'angel', 'kazuya', 'devil']),
-                         {'alex': 't2-console/t2-kuma.bgm', 'angel': 't2-console/devil.bgm',
+                         {'alex': 't2-console/t2-roger.bgm', 'angel': 't2-console/devil.bgm',
                           'kazuya': 't2-console/t2-kazuya.bgm', 'devil': 't2-console/devil.bgm'})
         self.assertEqual(self.music(2, ['anna', 'gunjack', 'nina', 'panda', 'trueogre']),
                          {'anna': 't3-console/xa-21', 'gunjack': 't3-console/xa-27', 'nina': 't3-console/xa-38',
@@ -256,6 +256,12 @@ class TournamentTest(unittest.TestCase):
                          {'bryan': 'ttt-console/ps2-paul.bgm', 'unknown': 'ttt-console/ps2-unknown.bgm',
                           'xiaoyu': 'ttt-console/ps2-xiaoyu.bgm'})
         self.assertEqual(self.music(3, ['xiaoyu'], 1), {'xiaoyu': 'ttt-console/ps2-school.bgm'})
+
+    def test_music_t1_heihachi(self):
+        """Issue #42: Tekken 1's final boss on Tekken 2's sub-boss piece; in the Tekken 2 Tournament his own."""
+        for arcade, cat in ((False, 't2-console'), (True, 't2-arcade')):
+            self.assertEqual(self.music(0, ['heihachi'], arcade=arcade), {'heihachi': cat + '/t2-music-10.bgm'})
+            self.assertEqual(self.music(1, ['heihachi'], arcade=arcade), {'heihachi': cat + '/t2-heihachi.bgm'})
 
     def test_stages_cover_pools(self):
         p = self.pools()
@@ -305,14 +311,14 @@ class TournamentTest(unittest.TestCase):
     def test_t1_tourney_stage(self):
         T1 = 4
         out = {l.split()[0]: l.split()[1:] for l in self.run_exe('t1-stage', 7, 'law', 'kazuya', 'heihachi', 'xiaoyu')}
-        # the drawn Tekken 1 stage (Venezia, 7) with its piece; Heihachi his Tekken 2 Pagoda (6) and its piece
+        # the drawn Tekken 1 stage (Venezia, 7) with its piece; Heihachi his Tekken 2 Pagoda (6), the sub-boss piece
         self.assertEqual(out['law'], [str(T1), '7', 't1-console/t1-venezia.bgm'])
         self.assertEqual(out['kazuya'], out['law'])
         self.assertEqual(out['xiaoyu'], out['law'])                                # no school stage in T1
-        self.assertEqual(out['heihachi'], [str(self.T2), '6', 't2-console/t2-heihachi.bgm'])
+        self.assertEqual(out['heihachi'], [str(self.T2), '6', 't2-console/t2-music-10.bgm'])
         arcade = {l.split()[0]: l.split()[1:] for l in self.run_exe('t1-stage-arcade', 0, 'law', 'heihachi')}
         self.assertEqual(arcade['law'], [str(T1), '0', 't1-arcade/t2-pjack.bgm'])
-        self.assertEqual(arcade['heihachi'], [str(self.T2), '6', 't2-arcade/t2-heihachi.bgm'])
+        self.assertEqual(arcade['heihachi'], [str(self.T2), '6', 't2-arcade/t2-music-10.bgm'])
         self.assertEqual(self.run_exe('t1-stage', 11, 'law'), ['law 0 -1 -/-'])  # no such stage
 
     # ---- GAME OPTION's STAGES = TEKKEN 2, TEKKEN 1 and RANDOM (issue #11) ----
@@ -353,6 +359,20 @@ class TournamentTest(unittest.TestCase):
         self.assertEqual(self.option_stages(['nobody']), {'nobody': (self.NONE, -1, -1, self.NONE, -1, -1)})
         # every Tekken 1 stage has fighters
         self.assertEqual(sorted(set(self.OPTION_T1.values())), list(range(11)))
+
+    def test_t2_fighter_music(self):
+        """Issue #40: Alex on Kuma's Hills with Roger's beach piece, as Tekken 2's fighter records have it;
+        everyone else the stage's, so does the STAGE line's Hills ("-")."""
+        self.assertEqual(self.run_exe('t2-music', 14, 'alex', 'kuma', '-'),
+                         ['alex t2-roger.bgm t2-roger.bgm', 'kuma t2-kuma.bgm t2-kuma.bgm',
+                          '- t2-kuma.bgm t2-kuma.bgm'])
+        for k, stage in dict(self.T2_OWN, **self.RANDOM_T2).items():
+            if k == 'alex': continue
+            own, line = self.run_exe('t2-music', stage, k, '-')
+            self.assertEqual(own.split()[1:], line.split()[1:], k)
+        self.assertEqual(self.music(1, ['alex', 'kuma', 'roger'], arcade=True),
+                         {'alex': 't2-arcade/t2-roger.bgm', 'kuma': 't2-arcade/t2-kuma.bgm',
+                          'roger': 't2-arcade/t2-roger.bgm'})
 
     def test_option_stages_school(self):
         got = self.option_stages(['xiaoyu', 'jin', 'paul', 'panda'], 1)
@@ -636,6 +656,38 @@ class TournamentTest(unittest.TestCase):
         # a guest without any: its first costume; with two (draw 5: the second), that one's index
         self.assertEqual(self.cat('guest', self.CAT_LEGACY, 1, 3, 0, 5), (-1, 0, 0, -1))
         self.assertEqual(self.cat('guest', self.CAT_LEGACY, 1, 3, 2, 5), (-1, 0, 0, 1))
+
+    def test_boss_costumes(self):
+        """The Legacy Costume Pack's fixed bosses (issue #42): each in its own tournament alone, every boss has one."""
+        want = {0: {'heihachi': (self.CAT_LEGACY, 3)}, 1: {'kazuya': (self.CAT_TTT, 1), 'devil': (self.CAT_LEGACY, 1)},
+                2: {'ogre': (self.CAT_TTT, 3), 'trueogre': (self.CAT_TTT, 3)}, 3: {'unknown': (self.CAT_TTT, 1)}, 4: {}}
+        pools = list(self.pools().values())
+        for t, bosses in want.items():
+            got = {}
+            for line in self.run_exe('boss-costume', t, *STOCK, *GUESTS):
+                key, *row = line.split()
+                if row != ['-']: got[key] = tuple(map(int, row))
+            self.assertEqual(got, bosses, t)
+            self.assertEqual(set(bosses), set(pools[t][0].split('+')) - {'-'}, t)
+        # T3 P1 is the RP model on the punch costume; without its file the PS1 model
+        for who in ('ogre', 'trueogre'):
+            self.assertEqual(self.cat('native', self.CAT_TTT, 3, who, 0x0f, 0, 0, 0), (2, 0, 0, -1))
+            self.assertEqual(self.cat('native', self.CAT_TTT, 3, who, 0, 0, 0, 0), (-1, 0, 1, -1))
+
+    def test_boss_intro_files(self):
+        """Issue #42: in a cinematic the Expanded reads a native's P1 (costume 0): the boss's own costume's instead."""
+        def out(who, variant, *paths, costume=0, ps1=0):
+            return self.run_exe('intro-path', who, variant, costume, ps1, *paths)
+        f = 'mods/ttt1/%s-Native-TTT1-arcade-P%d.%s'
+        for ext in ('3dm', 'relocs', 'tim', 'face', 'acc', 'semi'):
+            self.assertEqual(out('heihachi', 7, f % ('Heihachi', 1, ext)), [f % ('Heihachi', 8, ext)])
+        self.assertEqual(out('trueogre', 2, f % ('Trueogre', 1, 'tim')), [f % ('Trueogre', 3, 'tim')])
+        # Ogre is not True Ogre, nor anyone else; his own model asked for (the fight's) stays; a guest's, a combat pack
+        self.assertEqual(out('ogre', 2, f % ('Ogre', 1, 'tim'), f % ('Trueogre', 1, 'tim'), f % ('Paul', 1, 'tim'),
+                             f % ('Ogre', 3, 'tim'), 'mods/ttt1/Ogre-TTT1-arcade-P1.tim', 'mods/ttt1/Ogre-TTT1-combat.jmv'),
+                         [f % ('Ogre', 3, 'tim')] + ['-'] * 5)
+        self.assertEqual(out('ogre', 0, f % ('Ogre', 1, 'tim')), ['-'])            # the model asked for already
+        self.assertEqual(out('ogre', -1, f % ('Ogre', 1, 'tim'), ps1=1), ['-'])    # no TTT1 model of it
 
     def test_category_guest(self):
         self.assertEqual([self.cat('guest', self.CAT_T3, k, 7, 0, 0)[1] for k in (1, 2, 3)], [0, 1, 2])

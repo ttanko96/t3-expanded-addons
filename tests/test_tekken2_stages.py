@@ -129,12 +129,12 @@ class Tekken2StagesTest(unittest.TestCase):
         self.assertEqual(far[56:64], bytes([0x74]) * 8)
         faces = wall_faces(s['TILE'])
         self.assertEqual(len(faces), 48)                            # 24 columns twice round, one row
-        lay = t2.layout(2)
         v = t2.upper_half(s['VRAM'])
         for k, (corners, uv, clut, tpage) in enumerate(faces):
             for x, y, z in corners:
-                self.assertAlmostEqual((x * x + z * z) ** 0.5, lay['wall']['radius'], delta=1.5)
-            self.assertEqual(sorted({c[1] for c in corners}), [-lay['wall']['height'], 0])
+                self.assertAlmostEqual((x * x + z * z) ** 0.5, 1080, delta=1)
+            # #38: convert TILE coordinates back to world units (STAGE_Y = 50).
+            self.assertEqual(sorted({10 * y + 50 for _, y, _ in corners}), [-1140, 0])
             # its cell as the engine samples the GT4: column k % 24, every other texel row the disc's
             x0, y0 = (tpage & 15) * 64, 512 + (tpage >> 4 & 1) * 256
             self.assertEqual((uv[2] - uv[0], uv[5] - uv[1]), (63, 63))
@@ -142,7 +142,7 @@ class Tekken2StagesTest(unittest.TestCase):
                 c = t2.sample(v, x0, y0, uv[0] + x, uv[1] + 2 * y, clut)
                 self.assertEqual(c, PANO_CLUTS[k % 2][pano_index(k % 2, x, y)], (k, x, y))
         # the first face from straight ahead (+z) on
-        self.assertIn((0, -lay['wall']['height'], lay['wall']['radius']), faces[0][0])
+        self.assertIn((0, -119, 1080), faces[0][0])
         flor = s['FLOR']
         self.assertEqual(struct.unpack_from('<2hi', flor, 0), t2.FLOOR_PLAIN)
         self.assertEqual(len(flor), 5320)                           # as Tekken 3's
@@ -166,6 +166,18 @@ class Tekken2StagesTest(unittest.TestCase):
         self.assertNotIn('T2CH', s)
         # everything in the upper half
         t2.upper_half(s['VRAM'])
+
+    def test_wall_opening_view(self):
+        for stage, start in ((5, 12), (4, 6), (7, 6), (13, 0), (18, 8)):
+            st = t2.stage_data(source(stage), stage)
+            # Mark the opening column alone. The fixture's alternating
+            # colours would otherwise make the two halves indistinguishable.
+            row = st['pano'][0]
+            row[:] = [row[1] if k == start else row[0] for k in range(len(row))]
+            faces = wall_faces(t2.sections(t2.build(st))['TILE'])
+            self.assertEqual([k for k, f in enumerate(faces) if f[2] == faces[0][2]],
+                             [0] if stage == 13 else [0, 24], stage)
+            self.assertEqual(faces[0][0][0], (0, -119, 1080))
 
     def test_skirt_without_wall(self):
         """A stage without a wall (none today, the code kept): the panorama
@@ -218,7 +230,8 @@ class Tekken2StagesTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<2hi', s['FLOR'], 0), t2.FLOOR_LIT)
         self.assertEqual(struct.unpack_from('<2H', s['T2FX'])[0], t2.DARK['dim'])
         self.assertNotIn('T2LT', s)                                                     # a dark stage: arena 9's
-        self.assertEqual(struct.unpack_from('<6i', s['T2MR']), t2.layout(22)['mirror'])
+        self.assertEqual(struct.unpack_from('<6i', s['T2MR']), (6400, 0, 2700, -1260, 400, 13))
+        self.assertEqual(t2.layout(22)['mirror'][1], 5)  # Remake
 
     def test_running_lights(self):
         # Hong Kong's own (issue #12): the disc's colours turned round, as Tekken 2 turns them

@@ -1,6 +1,7 @@
 /* tmst.ui.skin-selector: a fighter's rows (tmst_skins_rows.h). */
 #include "tmst_skins_rows.h"
 #include <stdio.h>
+#include <string.h>
 
 enum { SQUARE = 0x8000, CROSS = 0x4000, CIRCLE = 0x2000, TRIANGLE = 0x1000, R1 = 0x0800, START = 0x0008 };
 
@@ -134,25 +135,67 @@ void tmst_skin_row_label(const TmstSkinRow *r, char *out, unsigned size) {
     else snprintf(out, size, "%s P%d", r->kind == TMST_ROW_T3 ? "T3" : "TTT", r->shown);
 }
 
-int tmst_skin_random_row(const TmstSkinRow *rows, int n, unsigned draw) {
+int tmst_skin_random_row(const TmstSkinRow *rows, int n, int cards, unsigned draw) {
     int count = 0;
-    for (int i = 0; rows && i < n; i++) count += !(rows[i].kind == TMST_ROW_EXTRA && rows[i].card >= 0);
+    for (int i = 0; rows && i < n; i++) count += cards || !(rows[i].kind == TMST_ROW_EXTRA && rows[i].card >= 0);
     if (!count) return -1;
     int k = (int)(draw % (unsigned)count);
     for (int i = 0; i < n; i++)
-        if (!(rows[i].kind == TMST_ROW_EXTRA && rows[i].card >= 0) && !k--) return i;
+        if ((cards || !(rows[i].kind == TMST_ROW_EXTRA && rows[i].card >= 0)) && !k--) return i;
     return -1;
 }
 
-int tmst_skin_fill_pick(int own, int extras, int legacies, unsigned draw, int *index) {
-    if (own < 1) own = 1;
-    if (extras < 0) extras = 0;
-    if (legacies < 0) legacies = 0;
-    unsigned k = draw % (unsigned)(own + extras + legacies);
-    if (index) *index = -1;
-    if (k < (unsigned)own) return -1;
-    k -= (unsigned)own;
-    if (k < (unsigned)extras) { if (index) *index = (int)k; return TMST_ROW_EXTRA; }
-    if (index) *index = (int)(k - (unsigned)extras);
-    return TMST_ROW_LEGACY;
+/* Kuma's kick costume is Panda, Eddy's third Tiger: a row that makes the place another fighter. */
+static int same_fighter(const TmstSkinRow *r, unsigned id, unsigned costume) {
+    if (id == TMST_KUMA) return (r->costume == 1) == (costume == 1);
+    if (id == TMST_EDDY) return (r->costume == 2) == (costume == 2);
+    return 1;
+}
+enum { POOL_T3, POOL_TTT, POOL_ALL };
+static int in_pool(const TmstSkinRow *r, int pool, unsigned id, unsigned costume) {
+    if (!same_fighter(r, id, costume)) return 0;
+    if (pool == POOL_ALL) return 1;
+    if (r->kind != TMST_ROW_T3 && r->kind != TMST_ROW_TTT) return 0;
+    int t3 = r->t3 || r->kind == TMST_ROW_T3;
+    return pool == POOL_TTT ? !t3 && !r->plain && r->shown <= 2 : t3;
+}
+static int pool_row(const TmstSkinRow *rows, int n, int pool, unsigned id, unsigned costume, unsigned draw) {
+    int count = 0;
+    for (int i = 0; rows && i < n; i++) count += in_pool(&rows[i], pool, id, costume);
+    if (!count) return -1;
+    int k = (int)(draw % (unsigned)count);
+    for (int i = 0; i < n; i++) if (in_pool(&rows[i], pool, id, costume) && !k--) return i;
+    return -1;
+}
+int tmst_skin_cpu_row(const TmstSkinRow *rows, int n, int ttt, unsigned id, unsigned costume, unsigned draw) {
+    return pool_row(rows, n, ttt ? POOL_TTT : POOL_T3, id, costume, draw);
+}
+int tmst_skin_fill_row(const TmstSkinRow *rows, int n, unsigned id, unsigned costume, unsigned draw) {
+    return pool_row(rows, n, POOL_ALL, id, costume, draw);
+}
+
+/* Nonzero when both files are there with the same bytes. */
+static int same_bytes(const char *a, const char *b) {
+    FILE *f = fopen(a, "rb"), *g = fopen(b, "rb");
+    int same = f && g;
+    while (same) {
+        char x[4096], y[4096];
+        size_t n = fread(x, 1, sizeof x, f), m = fread(y, 1, sizeof y, g);
+        if (n != m || memcmp(x, y, n)) same = 0;
+        if (n < sizeof x) break;
+    }
+    if (f) fclose(f);
+    if (g) fclose(g);
+    return same;
+}
+int tmst_skin_pack_installed(const char *base, const char *key, unsigned c, const char *folder) {
+    /* The model and its paint: two packs of a costume, or a pack and the import, may share the model. */
+    static const char *const kind[] = {"tim", "3dm"};
+    for (int i = 0; i < 2; i++) {
+        char game[4300], pack[4300];
+        snprintf(game, sizeof game, "%smods/ttt1/%s-TTT1-arcade-P%u.%s", base, key, c, kind[i]);
+        snprintf(pack, sizeof pack, "%smods/jarkins-guests/%s/data/%s-TTT1-arcade-P%u.%s", base, folder, key, c, kind[i]);
+        if (!same_bytes(game, pack)) return 0;
+    }
+    return 1;
 }

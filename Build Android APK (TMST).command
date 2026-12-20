@@ -8,18 +8,18 @@
 #   --without   the APK without the add-on
 cd "$(dirname "$0")" || exit 1
 ROOT=$(cd ../.. && pwd)
-python="$ROOT/.setup/venv/bin/python"
+. setup/tmst_python.sh
 if [ ! -f "$ROOT/game.toml" ]; then
     echo "This folder is not inside Tekken 3 Expanded."
     echo "Put it exactly at <Tekken 3 Expanded>/addons/tmst and run this again."
     read -r -p "Press Return to close." _; exit 1
 fi
-if [ ! -x "$python" ]; then
+if ! tmst_find_python "$ROOT"; then
     echo "Tekken 3 Expanded has not been set up yet."
     echo "Run \"Setup Tekken 3.command\" (or \"Build Android APK.command\") in $ROOT first, then this again."
     read -r -p "Press Return to close." _; exit 1
 fi
-"$python" setup/tmst_android.py "$@"
+"$TMST_PYTHON" setup/tmst_android.py "$@"
 status=$?
 [ -t 0 ] && read -r -p "Press Return to close." _
 exit $status

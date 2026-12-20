@@ -5,13 +5,13 @@
 # this folder.
 
 set(TMST_ID "tmst")
-set(TMST_VERSION "1.2.0")
+set(TMST_VERSION "1.2.5")
 # The Expanded's setup rebuilds when this file changes: bump the version at
 # every update.
 # Expanded releases this add-on was tested with (docs/COMPAT.md). Another
 # release still builds and runs: the add-on detects features, not versions,
 # and only notes the release as untested in the log.
-set(TMST_TESTED_WITH "v1.4.1 v1.5.0 v1.5.1 v1.6.0")
+set(TMST_TESTED_WITH "v1.4.1 v1.5.0 v1.5.1 v1.6.0 v1.6.5")
 
 # C sources linked into the game (psx-runtime).
 set(TMST_SOURCES
@@ -92,6 +92,7 @@ set(TMST_WRAPS
     "tekken3_native_model_variant|src/core/tmst_costume.c|CPU_COSTUME"
     "tekken3_cpu_native_variant|src/core/tmst_costume.c|CPU_COSTUME"
     "tekken3_cpu_guest_costume|src/core/tmst_costume.c|CPU_COSTUME"
+    "tekken3_cpu_costume_fight_set_up|src/skins/tmst_skins.c|CPU_COSTUME_SET_UP"
     "tekken3_stage_source|src/tekken2/tmst_tekken2_stages.c|STAGE_ENGINE"
     "tekken3_stage_ttt_stage|src/tekken2/tmst_tekken2_stages.c|STAGE_ENGINE"
     "tekken3_stage_select_fight|src/tekken2/tmst_tekken2_stages.c|STAGE_ENGINE"
@@ -115,11 +116,15 @@ set(TMST_WRAPS
 # macOS (ld64 has no --wrap; dev/tmst_wraps.cmake emulates it): wrapped
 # symbols that no source of the game defines (the system's), each
 # "symbol|the Expanded's source whose calls go to our wrapper|header put before
-# it (-include)". The other wraps need nothing more there.
+# it (-include)". The other wraps need nothing more there. A source not in
+# this Expanded is passed over: the models are read in tekken3_ttt1_mod.c up
+# to 1.6.0, in tekken3_ttt1_model_files.c and _native_models.c after it.
 set(TMST_APPLE_CALLERS
     "fopen|src/tekken3_arcade_stages.c|src/compat/tmst_redirect_fopen.h"
     "fopen|src/tekken3_ttt1_voices.c|src/compat/tmst_redirect_fopen.h"
     "fopen|src/tekken3_ttt1_mod.c|src/compat/tmst_redirect_fopen.h"
+    "fopen|src/tekken3_ttt1_model_files.c|src/compat/tmst_redirect_fopen.h"
+    "fopen|src/tekken3_ttt1_native_models.c|src/compat/tmst_redirect_fopen.h"
 )
 
 # Symbols the Expanded may wrap itself (guest routines and runtime

@@ -14,12 +14,13 @@ if not exist "%ROOT%\game.toml" (
     echo Put it exactly at ^<Tekken 3 Expanded^>\addons\tmst and run this again.
     pause & exit /b 1
 )
-if not exist "%ROOT%\.setup\venv\Scripts\python.exe" (
+call setup\tmst_python.cmd
+if errorlevel 1 (
     echo Tekken 3 Expanded has not been set up yet.
     echo Run "Setup Tekken 3.cmd" ^(or "Build Android APK.cmd"^) in %ROOT% first, then this again.
     pause & exit /b 1
 )
-"%ROOT%\.setup\venv\Scripts\python.exe" setup\tmst_android.py %*
+"%PY%" setup\tmst_android.py %*
 set status=%errorlevel%
 pause
 exit /b %status%

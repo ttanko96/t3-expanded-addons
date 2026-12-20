@@ -9,7 +9,7 @@ sys.path.insert(0, str(ADDON / 'tools'))
 try:
     import numpy as np
     from PIL import Image
-    from legacy import tim as T, paint as P, surface as S, heihachi as H, pjack as PJ, jack2 as J2, michelle as MI, law as LW, king as KG, ganryu as GA, nina as NI
+    from legacy import tim as T, paint as P, surface as S, heihachi as H, pjack as PJ, jack2 as J2, michelle as MI, law as LW, king as KG, ganryu as GA, nina as NI, yoshimitsu as YO, armorking as AK, anna as AN, kazuya as KZ, devil as DE, wang as WA
     import legacy_costumes as L
 except ImportError:                                  # numpy / Pillow absent
     np = None
@@ -156,12 +156,31 @@ class HeihachiTest(unittest.TestCase):
         px = back[P.solid(back)]                                  # the black leather gone: the palm's skin
         self.assertGreater(P.skin_mask(px[None])[0].mean(), .8)
         self.assertGreater(P.luma(px[None]).mean(), .3)
-        # YOUNG DOGI: the same model, the hair darker
+        # YOUNG DOGI: the same model (the user's neck fix on both, when the paint has it), the hair darker
         y = H.young_dogi(self.ttt1, None, say=lambda s: None)
         self.assertEqual(y['3dm'], f['3dm'])
         light = lambda tim: np.mean([P.luma(T.decode(tim, t)).mean() for t in T.parse(tim)])   # the whole texture
         self.assertLess(light(y['tim']), light(f['tim']))
         self.assertEqual([k for k, _, _ in H.COSTUMES], [1, 2, 3])
+
+    def test_dogi_fixed(self):
+        """LEGACY 2 and 3 with the pack's model fix (the neck join, 2026-12-18): sound for the engine, its pointers
+        its .relocs, its prims on the texture's tiles."""
+        from legacy import graft as GR, yoshimitsu
+        import legacy_paint_pack
+        disc = legacy_paint_pack.known_disc()
+        if not disc or not disc.is_file(): self.skipTest('no Tekken 2 disc known to the setup')
+        self.addCleanup(setattr, P, 'LAYERS', None)
+        P.open_layers(disc, lambda s: None)
+        for k, recipe in ((2, H.black_dogi), (3, H.young_dogi)):
+            self.assertIn('model', P.layers(f'Heihachi-Legacy-{k}', 'model'))
+            f = recipe(self.ttt1, disc, say=lambda s: None)
+            m, tiles = f['3dm'], T.parse(f['tim'])
+            self.assertEqual(GR.engine_faults(m), [])
+            self.assertEqual(yoshimitsu.relocs(m), f['relocs'])
+            for r in range(1, 27):
+                if GR.F.row(m, r)[2] > 2:
+                    for _, mat, uv in GR.F.parse_c_ps1(GR.G.block(m, GR.F.row(m, r)[2])): GR.find_tile(tiles, mat, uv)
 
 
 @unittest.skipIf(np is None, 'numpy / Pillow absent')
@@ -286,6 +305,14 @@ class KingTest(unittest.TestCase):
         self.assertLess(max(gold(k) for k in left - right), 10)      # the other wrist: the stock band
         tie = rows_of((KG.TIE_ROW,))                                 # the tie: on the chest, red
         self.assertEqual(GR.F.row(m, KG.TIE_ROW)[6] & 0xff, KG.CHEST_PART)
+        lists = lambda x, r: GR.Q.parse(GR.G.block(x, GR.F.row(x, r - 1)[12]))[0]    # issue #50: the points under the
+        stores = {(v & 0xff) // 2: v & 0x100 for v in lists(m, KG.CHEST_MESH)['tails'][3]}     # straps the chest's alone
+        for r, entries in KG.PINNED.items():
+            for e in entries:
+                self.assertEqual(stores[e], 0)
+                self.assertIn(2 * e, lists(m, r)['g2'])
+                self.assertNotIn(e, [(v & 0xff) // 2 for v in lists(m, r)['tails'][1]])
+        self.assertEqual(lists(m, KG.CHEST_MESH)['verts'], lists(body, KG.CHEST_MESH)['verts'])
         self.assertEqual(len(tie), 1)
         red = P.lab(T.decode(tim, tie[0])[..., :3].astype(float))[P.solid(T.decode(tim, tie[0]))]
         self.assertGreater(np.median(red[:, 1]), 25)
@@ -945,6 +972,316 @@ class EngineRulesTest(unittest.TestCase):
 
 
 @unittest.skipIf(np is None, 'numpy / Pillow absent')
+class YoshimitsuTest(unittest.TestCase):
+    def setUp(self):
+        self.ttt1 = L.find_ttt1(ADDON.parents[1])
+        if not self.ttt1 or not (self.ttt1 / f'{YO.P1}.tim').is_file():
+            self.skipTest('no TTT1 import (Yoshimitsu) beside the add-on')
+        self.addCleanup(setattr, P, 'LAYERS', None)
+
+    def test_left_out_without_the_disc(self):
+        self.assertEqual([k for k, _, _ in YO.COSTUMES], [1])
+        self.assertIn(YO, L.FIGHTERS)
+        with self.assertRaises(ValueError): YO.tekken2(self.ttt1)
+
+    def test_tekken2(self):
+        """P1's body with the Tekken 2 head, the user's modelling and paint over it; the PS1 engine's
+        rules kept as P1 keeps them; the plates on springs of their own."""
+        from legacy import graft as GR
+        import legacy_paint_pack
+        disc = legacy_paint_pack.known_disc()
+        if not disc or not disc.is_file(): self.skipTest('no Tekken 2 disc known to the setup')
+        P.open_layers(disc, lambda s: None)                           # the committed pack, as the setup opens it
+        f = YO.tekken2(self.ttt1, disc)
+        self.assertEqual(set(f), {'tim', '3dm', 'relocs', 'acc'})
+        read = lambda n: (self.ttt1 / n).read_bytes()
+        m0, m = read(f'{YO.P1}.3dm'), f['3dm']
+        self.assertEqual(YO.relocs(m0), read(f'{YO.P1}.relocs'))      # the pointers found as the converter lists them
+        self.assertEqual(GR.engine_faults(m, 27), GR.engine_faults(m0, 22))
+        for r in range(1, 20):                                        # the body's bones are P1's
+            self.assertEqual(GR.F.row(m, r)[3:12], GR.F.row(m0, r)[3:12], r)
+        for r in (22, 23, 24, 25): self.assertGreater(GR.F.row(m, r)[1], 2, r)   # the head's halves, the plates
+        # the textures: the costume's layout, no two tiles on one place; the user's tiles texel for texel
+        tiles = T.parse(f['tim'])
+        self.assertEqual([t.rect for t in tiles], YO.LAYOUT)
+        used = np.zeros((128, 128), int)
+        for x, y, w, h in YO.LAYOUT: used[y:y + h, x:x + w] += 1
+        self.assertEqual(used.max(), 1)
+        self.assertEqual(used.sum(), sum(w * h for _, _, w, h in YO.LAYOUT))
+        painted = P.layers('Yoshimitsu-Legacy-1')
+        self.assertEqual({int(n[4:]) for n in painted}, YO.PAINTED)
+        for n, img in painted.items():
+            self.assertTrue((T.decode(f['tim'], tiles[int(n[4:])]) == img).all(), n)
+        t0 = read(f'{YO.P1}.tim')
+        for i in (21, 22, 29): self.assertTrue((T.decode(f['tim'], tiles[i]) == T.decode(t0, T.parse(t0)[i])).all(), i)
+        # every prim draws inside one tile of its palette
+        for r in range(1, 26):
+            if GR.F.row(m, r)[2] > 2:
+                for _, mat, uv in GR.F.parse_c_ps1(GR.G.block(m, GR.F.row(m, r)[2])): GR.find_tile(tiles, mat, uv)
+
+
+@unittest.skipIf(np is None, 'numpy / Pillow absent')
+class ArmorkingTest(unittest.TestCase):
+    def setUp(self):
+        self.ttt1 = L.find_ttt1(ADDON.parents[1])
+        if not self.ttt1 or not (self.ttt1 / f'{AK.P1}.tim').is_file():
+            self.skipTest('no TTT1 import (Armor King) beside the add-on')
+        self.addCleanup(setattr, P, 'LAYERS', None)
+
+    def test_left_out_without_the_disc(self):
+        self.assertEqual([k for k, _, _ in AK.COSTUMES], [1])
+        self.assertIn(AK, L.FIGHTERS)
+        P.open_layers(None, lambda s: None)
+        with self.assertRaises(ValueError): AK.black_band(self.ttt1)
+
+    def test_black_band(self):
+        """P1's shape and springs, the user's paint on its painted tiles, every other tile as P1's."""
+        from legacy import graft as GR, yoshimitsu
+        import legacy_paint_pack
+        disc = legacy_paint_pack.known_disc()
+        if not disc or not disc.is_file(): self.skipTest('no Tekken 2 disc known to the setup')
+        P.open_layers(disc, lambda s: None)
+        f = AK.black_band(self.ttt1)
+        self.assertEqual(set(f), {'tim', '3dm', 'relocs', 'acc'})
+        read = lambda ext: (self.ttt1 / f'{AK.P1}.{ext}').read_bytes()
+        m0, m, t0 = read('3dm'), f['3dm'], read('tim')
+        self.assertEqual(yoshimitsu.relocs(m), f['relocs'])
+        self.assertEqual(GR.engine_faults(m, 27), GR.engine_faults(m0, 27))
+        # import 32 on: the swinging pieces (rows 24 on) on bones of their own, the user's still on their hosts
+        for r in range(24 if len(read('acc')) > 120 else 27):
+            self.assertEqual(GR.F.row(m, r), GR.F.row(m0, r), r)
+            for k in (0, 12):                                         # the vertices and the normals
+                o = GR.F.row(m, r)[k]
+                if o > 2: self.assertEqual(GR.G.block(m, o), GR.G.block(m0, o), (r, k))
+        tiles, painted = T.parse(f['tim']), P.layers('Armorking-Legacy-1')
+        self.assertEqual({int(n[4:]) for n in painted}, AK.PAINTED)
+        for t, old in zip(tiles, T.parse(t0)):
+            want = T.decode(t0, old).copy()
+            if t.index in AK.PAINTED:
+                over = painted[f'tile{t.index:02d}']
+                want[over[..., 3] > 0] = over[over[..., 3] > 0]
+            self.assertTrue((T.decode(f['tim'], t) == want).all(), t.index)
+        for r in range(1, 27):
+            if GR.F.row(m, r)[2] > 2:
+                for _, mat, uv in GR.F.parse_c_ps1(GR.G.block(m, GR.F.row(m, r)[2])): GR.find_tile(tiles, mat, uv)
+
+
+@unittest.skipIf(np is None, 'numpy / Pillow absent')
+class KazuyaTest(unittest.TestCase):
+    def setUp(self):
+        self.ttt1 = L.find_ttt1(ADDON.parents[1])
+        if not self.ttt1 or not (self.ttt1 / f'{KZ.P1}.tim').is_file():
+            self.skipTest('no TTT1 import (Kazuya) beside the add-on')
+        self.addCleanup(setattr, P, 'LAYERS', None)
+
+    def test_left_out_without_the_disc(self):
+        self.assertEqual([k for k, _, _ in KZ.COSTUMES], [1])
+        self.assertIn(KZ, L.FIGHTERS)
+        P.open_layers(None, lambda s: None)
+        with self.assertRaises(ValueError): KZ.farmer(self.ttt1)
+
+    def test_farmer(self):
+        """The user's model (sound for the engine), P1's springs and faces, the paint on its tiles, the rest P1's."""
+        from legacy import graft as GR, yoshimitsu
+        import legacy_paint_pack
+        disc = legacy_paint_pack.known_disc()
+        if not disc or not disc.is_file(): self.skipTest('no Tekken 2 disc known to the setup')
+        P.open_layers(disc, lambda s: None)
+        f = KZ.farmer(self.ttt1)
+        self.assertEqual(set(f), {'tim', '3dm', 'relocs', 'face', 'acc'})
+        read = lambda ext: (self.ttt1 / f'{KZ.P1}.{ext}').read_bytes()
+        m, t0 = f['3dm'], read('tim')
+        self.assertEqual(f['acc'], yoshimitsu.four_springs(read('acc'))); self.assertEqual(f['face'], read('face'))
+        self.assertEqual(yoshimitsu.relocs(m), f['relocs'])
+        self.assertEqual(GR.engine_faults(m, 27), [])
+        tiles, painted = T.parse(f['tim']), P.layers('Kazuya-Legacy-1')
+        self.assertEqual({int(n[4:]) for n in painted if n.startswith('tile')}, KZ.PAINTED)
+        for t, old in zip(tiles, T.parse(t0)):
+            want = T.decode(t0, old).copy()
+            if t.index in KZ.PAINTED:
+                over = painted[f'tile{t.index:02d}']
+                want[over[..., 3] > 0] = over[over[..., 3] > 0]
+            self.assertTrue((T.decode(f['tim'], t) == want).all(), t.index)
+        for r in range(1, 27):
+            if GR.F.row(m, r)[2] > 2:
+                for _, mat, uv in GR.F.parse_c_ps1(GR.G.block(m, GR.F.row(m, r)[2])): GR.find_tile(tiles, mat, uv)
+
+@unittest.skipIf(np is None, 'numpy / Pillow absent')
+class DevilTest(unittest.TestCase):
+    def setUp(self):
+        self.ttt1 = L.find_ttt1(ADDON.parents[1])
+        if not self.ttt1 or not all((self.ttt1 / f'{n}.tim').is_file() for n in DE.SOURCES):
+            self.skipTest('no TTT1 import (Devil, Kazuya) beside the add-on')
+        self.addCleanup(setattr, P, 'LAYERS', None)
+
+    def test_left_out_without_the_disc(self):
+        self.assertEqual([k for k, _, _ in DE.COSTUMES], [1])
+        self.assertIn(DE, L.FIGHTERS)
+        P.open_layers(None, lambda s: None)
+        with self.assertRaises(ValueError): DE.kazuya(self.ttt1)
+
+    def test_kazuya(self):
+        """The user's model (sound for the engine, 27 rows), every prim on a tile of its texture, P1's face."""
+        from legacy import graft as GR, yoshimitsu
+        import legacy_paint_pack
+        disc = legacy_paint_pack.known_disc()
+        if not disc or not disc.is_file(): self.skipTest('no Tekken 2 disc known to the setup')
+        P.open_layers(disc, lambda s: None)
+        f = DE.kazuya(self.ttt1)
+        self.assertEqual(set(f), {'tim', '3dm', 'relocs', 'face', 'acc'})
+        m, tiles = f['3dm'], T.parse(f['tim'])
+        self.assertEqual(struct.unpack_from('<I', m)[0], 27)
+        self.assertEqual(GR.engine_faults(m, 27), [])
+        self.assertEqual(yoshimitsu.relocs(m), f['relocs'])
+        self.assertEqual(len(f['acc']), len(yoshimitsu.four_springs((self.ttt1 / f'{DE.P1}.acc').read_bytes())))
+        # another Devil P1 over the build's (Jarkins'): the cabinet's from jarkins-stock, the same costume
+        with tempfile.TemporaryDirectory() as tmp:
+            build, stock = Path(tmp) / 'ttt1', Path(tmp) / 'jarkins-stock'
+            build.mkdir(); stock.mkdir()
+            for n in DE.SOURCES:
+                for e in ('3dm', 'tim', 'acc', 'face'):
+                    data = (self.ttt1 / f'{n}.{e}').read_bytes()
+                    (build / f'{n}.{e}').write_bytes(data + b'x' if n == DE.P1 and e in ('3dm', 'tim') else data)
+                    if n == DE.P1: (stock / f'{n}.{e}').write_bytes(data)
+            self.assertEqual(DE.kazuya(build), f)
+            (stock / f'{DE.P1}.3dm').unlink()
+            with self.assertRaises(ValueError): DE.kazuya(build)
+        for r in range(1, 27):
+            if GR.F.row(m, r)[2] > 2:
+                for _, mat, uv in GR.F.parse_c_ps1(GR.G.block(m, GR.F.row(m, r)[2])): GR.find_tile(tiles, mat, uv)
+
+
+@unittest.skipIf(np is None, 'numpy / Pillow absent')
+class WangTest(unittest.TestCase):
+    def setUp(self):
+        self.ttt1 = L.find_ttt1(ADDON.parents[1])
+        if not self.ttt1 or not (self.ttt1 / f'{WA.P1}.tim').is_file():
+            self.skipTest('no TTT1 import (Wang) beside the add-on')
+        self.addCleanup(setattr, P, 'LAYERS', None)
+
+    def test_left_out_without_the_disc(self):
+        self.assertEqual([k for k, _, _ in WA.COSTUMES], [1])
+        self.assertIn(WA, L.FIGHTERS)
+        P.open_layers(None, lambda s: None)
+        with self.assertRaises(ValueError): WA.shaolin(self.ttt1)
+
+    def open(self):
+        import legacy_paint_pack
+        disc = legacy_paint_pack.known_disc()
+        if not disc or not disc.is_file(): self.skipTest('no Tekken 2 disc known to the setup')
+        P.open_layers(disc, lambda s: None)
+
+    def check(self, f):
+        """The user's model (sound for the engine), its pointers its .relocs, every prim on a tile of its texture."""
+        from legacy import graft as GR, yoshimitsu
+        self.assertEqual(set(f), {'tim', '3dm', 'relocs', 'face', 'acc'})
+        m, tiles = f['3dm'], T.parse(f['tim'])
+        self.assertEqual(GR.engine_faults(m), [])
+        self.assertEqual(yoshimitsu.relocs(m), f['relocs'])
+        for e in ('face', 'acc'): self.assertEqual(f[e], (self.ttt1 / f'{WA.P1}.{e}').read_bytes())
+        for r in range(1, 27):
+            if GR.F.row(m, r)[2] > 2:
+                for _, mat, uv in GR.F.parse_c_ps1(GR.G.block(m, GR.F.row(m, r)[2])): GR.find_tile(tiles, mat, uv)
+
+    def test_stock_dragon_without_the_tekken1_disc(self):
+        """P1's dragon: its own texels their very colours, no green cloth left round it; the pack has no other's."""
+        from legacy import pack
+        self.open()
+        said = []
+        f = WA.shaolin(self.ttt1, say=said.append)
+        self.assertTrue(any('Tekken 1 disc' in s for s in said))
+        self.check(f)
+        stock = (self.ttt1 / f'{WA.P1}.tim').read_bytes()
+        tiles = T.parse(stock)
+        at = WA.places((self.ttt1 / f'{WA.P1}.3dm').read_bytes(), (self.ttt1 / 'Wang-TTT1-idle.poses').read_bytes(), tiles)
+        packed = pack.patched(stock, pack.from_layer(P.layer('Wang-Legacy-1', 'tim')))
+        for i in WA.BACK:
+            was, now = T.decode(stock, tiles[i]), T.decode(f['tim'], tiles[i])
+            _, kept = WA.stock_back(at[i], was)
+            self.assertGreater(kept.sum(), 50)
+            self.assertTrue((was[kept] == now[kept]).all())
+            self.assertTrue((now[~kept][:, 0] >= now[~kept][:, 1]).all())
+            self.assertTrue((T.decode(packed, tiles[i]) == was).all())
+
+    def test_tekken1_dragon(self):
+        """With the Tekken 1 disc: the back its dragon's, the rest as without it. A disc without it: P1's."""
+        import tekken1_stages
+        self.open()
+        disc = tekken1_stages.find_disc(ADDON / 'workspace')
+        if not disc: self.skipTest('no Tekken 1 disc known to the setup')
+        self.assertEqual(WA.disc_art(disc).shape, (64, 64, 4))
+        f, plain = WA.shaolin(self.ttt1, say=lambda s: None, t1_disc=disc), WA.shaolin(self.ttt1, say=lambda s: None)
+        self.check(f)
+        tiles = T.parse(f['tim'])
+        self.assertEqual([t.index for t in tiles if (T.decode(f['tim'], t) != T.decode(plain['tim'], t)).any()], list(WA.BACK))
+        blue = lambda tim: sum(int((lambda c: c[..., 2] > c[..., 0] + 20)(T.decode(tim, tiles[i]).astype(int)).sum()) for i in WA.BACK)
+        self.assertGreater(blue(f['tim']), 200)                  # the Tekken 1 dragon's blue
+        self.assertLess(blue(plain['tim']), 20)
+        with tempfile.TemporaryDirectory() as d:
+            other = Path(d) / 'other.chd'
+            other.write_bytes(b'not a disc')
+            self.assertEqual(WA.shaolin(self.ttt1, say=lambda s: None, t1_disc=other), plain)
+
+    def test_the_disc_handed_on(self):
+        """convert gives the Tekken 1 disc to the recipes that take it, to no other."""
+        from types import SimpleNamespace
+        from unittest import mock
+        seen = []
+        def recipe(ttt1, t2, say, **more): seen.append(more); return {}
+        fakes = [SimpleNamespace(NAME='A', COSTUMES=[(1, recipe, 'A')], TEKKEN1=True), SimpleNamespace(NAME='B', COSTUMES=[(1, recipe, 'B')])]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(L, 'FIGHTERS', fakes):
+            L.convert(ADDON.parents[1], Path(d), None, self.ttt1, say=lambda s: None, t1_disc=Path('t1.chd'))
+        self.assertEqual(seen, [{'t1_disc': Path('t1.chd')}, {}])
+
+
+@unittest.skipIf(np is None, 'numpy / Pillow absent')
+class AnnaTest(unittest.TestCase):
+    def setUp(self):
+        self.ttt1 = L.find_ttt1(ADDON.parents[1])
+        if not self.ttt1 or not all((self.ttt1 / f'{n}.tim').is_file() for n in (AN.HEAD, AN.BODY)):
+            self.skipTest('no TTT1 import (Anna, Nina) beside the add-on')
+        self.addCleanup(setattr, P, 'LAYERS', None)
+
+    def test_left_out_without_the_disc(self):
+        self.assertEqual([k for k, _, _ in AN.COSTUMES], [1])
+        self.assertIn(AN, L.FIGHTERS)
+        P.open_layers(None, lambda s: None)
+        with self.assertRaises(ValueError): AN.fmv(self.ttt1)
+
+    def test_fmv(self):
+        """The engine's rules kept, the face's expressions found in the textures, the
+        tiles taken as they are and the user's texel for texel."""
+        from legacy import graft as GR
+        import legacy_paint_pack, struct
+        disc = legacy_paint_pack.known_disc()
+        if not disc or not disc.is_file(): self.skipTest('no Tekken 2 disc known to the setup')
+        P.open_layers(disc, lambda s: None)
+        f = AN.fmv(self.ttt1)
+        self.assertEqual(set(f), {'tim', '3dm', 'relocs', 'acc', 'face'})
+        m = f['3dm']
+        self.assertEqual(struct.unpack_from('<I', m)[0], 27)          # the records the engine takes
+        self.assertEqual(GR.engine_faults(m, 27), [])
+        tiles = T.parse(f['tim'])
+        self.assertEqual([(t.rect, t.bpp, t.clut_xy) for t in tiles], AN.LAYOUT)
+        used = np.zeros((128, 128), int)
+        for (x, y, w, h), _, _ in AN.LAYOUT: used[y:y + h, x:x + w] += 1
+        self.assertEqual(used.max(), 1)
+        painted = P.layers('Anna-Legacy-1')
+        self.assertEqual({int(n[4:]) for n in painted}, AN.PAINTED)
+        for n, img in painted.items(): self.assertTrue((T.decode(f['tim'], tiles[int(n[4:])]) == img).all(), n)
+        for name, took in AN.TAKEN.items():
+            src = (self.ttt1 / f'{name}.tim').read_bytes()
+            for i, j in took.items():
+                self.assertTrue((T.decode(f['tim'], tiles[i]) == T.decode(src, T.parse(src)[j])).all(), i)
+        face = struct.unpack_from('<16H', f['face'], 4)
+        places = {t.rect for t in tiles}
+        for at in (face[:2], *zip(face[6:14:2], face[7:14:2])): self.assertIn((*at, *face[2:4]), places)
+        for r in range(1, 27):
+            if GR.F.row(m, r)[2] > 2:
+                for _, mat, uv in GR.F.parse_c_ps1(GR.G.block(m, GR.F.row(m, r)[2])): GR.find_tile(tiles, mat, uv)
+
+
+@unittest.skipIf(np is None, 'numpy / Pillow absent')
 class PackTest(unittest.TestCase):
     """tools/legacy/pack.py: the user's paint in one file, opened by the Tekken 2 disc's key only."""
     def layers(self):
@@ -967,6 +1304,43 @@ class PackTest(unittest.TestCase):
         bad = bytearray(data); bad[data.find(lay[0]['payload']) + 40] ^= 1
         with self.assertRaises(ValueError): pack.decode(bytes(bad), key)
 
+    def test_a_difference_there_and_back(self):
+        from legacy import pack
+        rng = np.random.default_rng(5)
+        a = rng.integers(0, 256, 3000, dtype=np.uint8).tobytes()
+        b = a[1000:2500] + b'new' + a[:700] + a[700:701] + b'!' + a[900:]
+        d = pack.difference(a, b)
+        self.assertEqual(pack.patched(a, d), b)
+        self.assertLess(len(d), 300)                                  # what the source has is not in it
+        self.assertEqual(pack.patched(a, pack.difference(a, a)), a)
+        self.assertEqual(pack.patched(a, pack.difference(a, b'')), b'')
+        with self.assertRaises(ValueError): pack.patched(b, d)        # another source
+        self.assertEqual(pack.from_layer(pack.as_layer(d)), d)
+        other = pack.difference(b, a)                                 # one per TTT1 import: the source's own is used
+        self.assertEqual(pack.patched(a, other, d), b)
+        self.assertEqual(pack.patched(b, d, other), a)
+        with self.assertRaises(ValueError): pack.patched(b'neither', d, other)
+
+    def test_the_layer_of_another_import(self):
+        """paint.made: the layer `name`, or `name`-2 made from another import's file; the same result."""
+        from legacy import pack
+        kept, old, new, target = P.LAYERS, bytes(range(60)), bytes(range(1, 61)), b'the user\'s' * 9
+        try:
+            P.LAYERS = {'X-Legacy-1/model': pack.as_layer(pack.difference(old, target)),
+                        'X-Legacy-1/model-2': pack.as_layer(pack.difference(new, target))}
+            self.assertEqual(P.made('X-Legacy-1', 'model', old), target)
+            self.assertEqual(P.made('X-Legacy-1', 'model', new), target)
+            with self.assertRaises(ValueError): P.made('X-Legacy-1', 'model', b'a third import')
+        finally:
+            P.LAYERS = kept
+
+    def test_four_springs(self):
+        """The .acc of import 32 on (six entries, the hosts of bones 22 and 23) gives the four before it."""
+        from legacy import yoshimitsu as Y
+        springs = tuple((18 + i, tuple(range(i, i + 12))) for i in range(6))
+        self.assertEqual(Y.four_springs(Y.acc(springs) + bytes((19, 255, 0, 0))), Y.acc(springs[:4]))
+        self.assertEqual(Y.four_springs(Y.acc(springs[:4])), Y.acc(springs[:4]))
+
     def test_the_committed_pack(self):
         from legacy import pack
         data = pack.PACK.read_bytes()
@@ -977,10 +1351,39 @@ class PackTest(unittest.TestCase):
             self.assertTrue(any(n.startswith(costume + '/tile') for n in names), costume)
         for art in ('cream', 'denim', 'tie', 'watch'):
             self.assertIn(f'King-Legacy-1/{art}', names)
+        for costume in ('Yoshimitsu-Legacy-1', 'Armorking-Legacy-1', 'Anna-Legacy-1'): self.assertIn(f'{costume}/model', names)
+        from legacy import stock
+        for costume, over in stock.STOCK.items():                     # the tiles over the game's: never whole
+            for i in over:
+                self.assertNotIn(f'{costume}/tile{i:02d}', names)
+                self.assertIn(f'{costume}/stock{i:02d}', names)
         if P.DEV_PAINT.is_dir():                                      # the developers' plain layers are what is packed
-            plain = pack.read_folder(P.DEV_PAINT)
+            from legacy import stock
+            ttt1 = L.find_ttt1(ADDON.parents[1])
+            if not ttt1: self.skipTest('no TTT1 import beside the add-on')
+            plain = stock.split(pack.read_folder(P.DEV_PAINT), ttt1)
             self.assertEqual(sorted(plain), sorted(names))
             for p in layers: self.assertEqual(pack.digest(plain[p['name']]), p['digest'], p['name'])
+
+    def test_the_games_tile_taken_out(self):
+        """tools/legacy/stock.py: the user's tile whole again from the game's, and from no other."""
+        from legacy import stock
+        rng = np.random.default_rng(7)
+        game = rng.choice([0, 0x0421, 0x1234, 0x7fff, 0x8421], (16, 32))
+        recoloured = stock.picture(np.where(game == 0, 0, game ^ 0x0155))
+        data = stock.taken_out(recoloured, game)
+        self.assertFalse(any(data[80 + 4 * len(np.unique(game)):]))                      # a recolouring only: no texel of it left
+        painted = recoloured.copy(); painted[3:6, 4:20] = stock.picture(np.array([0x001f]))[0]
+        free = stock.picture(rng.integers(1, 0x8000, (16, 32)))
+        for img in (recoloured, painted, free):
+            data = stock.taken_out(img, game)
+            self.assertTrue((stock.put_back(data, lambda shape: game) == img).all())
+            with self.assertRaises(ValueError): stock.put_back(data, lambda shape: game ^ 1)
+        data = stock.ruled(free, game, 12)                            # a redrawn tile: the user's palette, the own rows exactly
+        got = stock.put_back(data, lambda shape: game)
+        self.assertTrue((got[12:] == free[12:]).all())
+        self.assertLessEqual(set(stock.colours(got[:12]).ravel()), set(stock.colours(free[:12]).ravel()))
+        with self.assertRaises(ValueError): stock.put_back(data, lambda shape: game ^ 1)
 
     def test_closed_without_the_disc(self):
         self.addCleanup(setattr, P, 'LAYERS', None)

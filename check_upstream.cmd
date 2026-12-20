@@ -7,7 +7,8 @@ rem   check_upstream.cmd v1.5.0 main  the refs given
 rem Results go to docs\COMPAT.md by hand. P2: no in-game smoke test yet.
 setlocal
 set "ROOT=%~dp0..\.."
-set "PY=%ROOT%\.setup\venv\Scripts\python.exe"
+call "%~dp0setup\tmst_python.cmd"
+if errorlevel 1 (echo check_upstream: run Setup Tekken 3 first & exit /b 1)
 set "REFS=%*"
 if "%REFS%"=="" set "REFS=v1.4.1 main"
 set FAILED=

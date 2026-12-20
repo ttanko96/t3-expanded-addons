@@ -844,6 +844,39 @@ def with_tile(body: bytes, body_tim: bytes, src_tim: bytes, src: T.Tile, image_x
     return g.build()[0], tim, new.index
 
 
+# P2's shirt front is welded half to the upper arms (an air bubble under a plain shirt): four of those points lie
+# under the suspenders, and a raised arm dragged the straps off the chest (issue #50). Arm row -> the cache
+# entries of those points (the chest's second mesh, CHEST_MESH, leaves its halves there).
+CHEST_MESH, PINNED = 2, {12: (33, 31), 16: (48, 47)}
+
+
+def pin_straps(m: bytes) -> bytes:
+    """The PINNED points the chest's alone: left whole in the cache, borrowed there by the arms' rows."""
+    from . import model as G, graft as GR, positions as Q
+    import fmt as F
+    lists = lambda r: Q.parse(G.block(m, F.row(m, r - 1)[12]))[0]
+    g, chest = G.Graft(m), lists(CHEST_MESH)
+    whole = {e for entries in PINNED.values() for e in entries}
+    left = {(f & 0xff) // 2 for f in chest['tails'][3] if f & 0x100}
+    if not whole <= left: raise ValueError('the shirt\'s front: not the welds this recipe knows')
+    tails = list(chest['tails'])
+    tails[3] = [f & 0xff if (f & 0xff) // 2 in whole else f for f in tails[3]]
+    g.put(CHEST_MESH - 1, 12, Q.pack(dict(chest, tails=tails)))
+    for r, entries in PINNED.items():
+        a = lists(r)
+        s0, n0 = len(a['g1']) + len(a['g2']), len(a['tails'][0])
+        welds = [(f & 0xff) // 2 for f in a['tails'][1]]
+        if not set(entries) <= set(welds): raise ValueError(f'row {r}: not the welds this recipe knows')
+        own = [n0 + welds.index(e) for e in entries]
+        rest = [i for i in range(len(a['verts'])) if i not in own]
+        tails = list(a['tails'])
+        tails[1] = [f for f in tails[1] if (f & 0xff) // 2 not in entries]
+        g.put(r - 1, 12, Q.pack(dict(a, g2=list(a['g2']) + [2 * e for e in entries],
+                                     verts=[a['verts'][i] for i in rest], tails=tails)))
+        GR.renumber(g, r, {s0 + i: s0 + k for k, i in enumerate(own + rest)})
+    return g.build()[0]
+
+
 def suspenders(ttt1: Path, t2_disc=None, say=print) -> dict[str, bytes]:
     """LEGACY 1's files (extension -> bytes) from the TTT1 import's folder: P2 whole (its head
     recoloured a jaguar's), P1's tail, the tie."""
@@ -917,6 +950,7 @@ def _suspenders(ttt1: Path, say, user_paint) -> dict[str, bytes]:
     # Gouraud: the TMST Editor's Smooth shading (tools/legacy/smooth.py), as Michelle's LEGACY 1
     from . import smooth as SM
     GR.check_body(first, body)
+    body = pin_straps(body)                         # after the check: these points do move
     model, relocs = SM.gouraud(body, bytes(buf), (ttt1 / IDLE).read_bytes(), reuse=FULL_LISTS)
     faults = GR.engine_faults(model, upto=TIE_ROW + 1)
     if faults: raise ValueError(f"SUSPENDERS breaks the engine's rules (stray triangles): {faults[:4]}")

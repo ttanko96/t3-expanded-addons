@@ -2,6 +2,7 @@
 from the Expanded's requirements, the steps' order."""
 import sys, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 
 ADDON = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ADDON / 'setup'))
@@ -62,6 +63,23 @@ class SetupTest(unittest.TestCase):
         self.assertLess(names.index('tekken2_stages'), names.index('tekken2_remake_pictures'))
         self.assertLess(names.index('tekken2_remake_pictures'), names.index('tekken2_remake_stages'))
         self.assertLess(names.index('tekken2_disc'), names.index('legacy_costumes'))   # its tiger
+
+    def test_the_expanded_python_the_bundled_one_first(self):
+        windows = tmst_setup.os.name == 'nt'
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime, venv = Path(tmp) / 'runtime/python', Path(tmp) / '.setup/venv'
+            bundled = runtime / ('python.exe' if windows else 'bin/python3')
+            made = venv / ('Scripts/python.exe' if windows else 'bin/python')
+            with mock.patch.multiple(tmst_setup, RUNTIME=runtime, VENV=venv):
+                self.assertIsNone(tmst_setup.expanded_python())
+                for python in (made, bundled):               # 1.6.0's install, then updated
+                    python.parent.mkdir(parents=True)
+                    python.touch()
+                    self.assertEqual(tmst_setup.expanded_python(), python)
+                self.assertFalse(tmst_setup.in_expanded_python())
+                for home in (runtime, venv):
+                    with mock.patch.object(sys, 'prefix', str(home)):
+                        self.assertTrue(tmst_setup.in_expanded_python())
 
 
 if __name__ == '__main__':

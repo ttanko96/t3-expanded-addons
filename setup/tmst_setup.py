@@ -12,8 +12,9 @@ Mode's portraits of the stock fighters from the Tekken 3 disc, the Skin Selector
 models, the Legacy Costume Pack's costumes from the TTT1 import. Then the game is
 built again with the add-on (dev/build.py).
 
-It always runs with the Expanded's own Python (.setup/venv, which its setup
-gives numpy): started with another one, it starts itself again with that one.
+It always runs with the Expanded's own Python (runtime/python, which its releases
+bring after 1.6.0, or .setup/venv, which its setup makes; both have numpy):
+started with another one, it starts itself again with that one.
 
     tmst_setup.py                    the steps, asking nothing, then the build
     tmst_setup.py --interactive      asks for the Tekken 2 disc in a window when
@@ -39,6 +40,8 @@ OPTIONS = argparse.Namespace(interactive=False, t2_disc=None, no_t2_disc=False, 
 # Python modules the setup installs itself when the Python running it has
 # none (pip install --target): the tools' processes find them on sys.path.
 PACKAGES = STATE / 'python'
+# The Expanded's own Pythons, in its launcher's order (setup/tmst_python.cmd, .sh: the same).
+RUNTIME = ROOT / ('runtime/python' if sys.platform != 'darwin' else f'runtime/python-{os.uname().machine}')
 VENV = ROOT / '.setup/venv'
 
 
@@ -199,13 +202,19 @@ def ask_disc(label: str) -> Path | None:
     return Path(chosen) if chosen else None
 
 
-def venv_python() -> Path:
-    return VENV / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+def expanded_python() -> Path | None:
+    """The Expanded's own Python; None before its setup has one."""
+    names = (('python.exe',), ('Scripts/python.exe',)) if os.name == 'nt' else (('bin/python3', 'bin/python'), ('bin/python',))
+    for home, files in zip((RUNTIME, VENV), names):
+        for name in files:
+            if (home / name).is_file():
+                return home / name
+    return None
 
 
-def in_venv() -> bool:
+def in_expanded_python() -> bool:
     try:
-        return Path(sys.prefix).resolve() == VENV.resolve()
+        return Path(sys.prefix).resolve() in (RUNTIME.resolve(), VENV.resolve())
     except OSError:
         return False
 
@@ -229,7 +238,7 @@ def pinned(name: str, requirements: Path) -> str:
 
 def python_packages() -> None:
     """numpy and Pillow, for tools/tekken2_music.py, tekken1_music.py,
-    tekken2_stages.py and t2_remake_stages.py: the Expanded's setup puts them in its .setup/venv,
+    tekken2_stages.py and t2_remake_stages.py: the Expanded's own Python has them,
     which runs this. For those it has not, the Expanded's own pinned versions
     (tools/requirements-import.txt, by their hashes, wheels only) into
     workspace/python; none of the Expanded's files change. Without them the
@@ -725,12 +734,14 @@ def legacy_costumes() -> None:
     """The Legacy Costume Pack's costumes (tools/legacy_costumes.py: the sample's skins made
     again on the natives' TTT1 models), from the Expanded's TTT1 import, the user's paint (the
     paint pack, tools/data/legacy-paint.t2l) and the Tekken 2 disc the steps before kept (its key
-    opens the pack; some costumes take from it): again when those or the tool's VERSION changed
+    opens the pack; some costumes take from it) and the Tekken 1 disc (Wang's dragon; without it his
+    Tekken Tag one): again when those or the tool's VERSION changed
     or a file is gone. The folder is the step's: what a run did not make goes. Without the import
     none (the pack shows no rows)."""
     sys.path.insert(0, str(ADDON / 'tools'))
     try:
         import legacy_costumes as legacy
+        import tekken1_stages
         import tekken2_music
     except ImportError as error:                    # numpy, Pillow: python_packages
         log(f'Legacy costumes: {error}, skipped')
@@ -740,16 +751,18 @@ def legacy_costumes() -> None:
         log("Legacy costumes: no TTT1 import (the natives' TTT1 models), skipped")
         return
     disc = tekken2_music.find_disc(STATE)
+    disc1 = tekken1_stages.find_disc(STATE)
     want = {'version': legacy.VERSION, 'ttt1': {p.name: file_stamp(p) for p in legacy.inputs(ttt1)},
             'paint': legacy.paint_stamp(),
-            'disc': {'path': str(disc), **file_stamp(disc)} if disc else None}
+            'disc': {'path': str(disc), **file_stamp(disc)} if disc else None,
+            'disc1': {'path': str(disc1), **file_stamp(disc1)} if disc1 else None}
     have = stamp('legacy-costumes')
     out = ROOT / legacy.OUT
     if have.get('stamp') == want and all((out / n).is_file() for n in have.get('files', [])):
         return
     log('Legacy costumes: making them from the TTT1 import')
     try:
-        names = legacy.convert(ROOT, out, disc, ttt1, say=log)
+        names = legacy.convert(ROOT, out, disc, ttt1, say=log, t1_disc=disc1)
     except (OSError, ValueError) as error:
         log(f'Legacy costumes: {error}; left out')
         return
@@ -788,12 +801,14 @@ def main() -> int:
     if not (ROOT / 'game.toml').is_file():
         log(f'{ROOT} is not a Tekken 3 Expanded folder')
         return 1
-    if not in_venv() and venv_python().is_file() and not os.environ.get('TMST_SETUP_AGAIN'):
-        # The Expanded's Python (its numpy, its pip) for every step and the build.
-        return subprocess.call([str(venv_python()), '-u', str(Path(__file__).resolve()), *sys.argv[1:]],
+    python = expanded_python()
+    if not in_expanded_python() and python and not os.environ.get('TMST_SETUP_AGAIN'):
+        # The Expanded's Python (its numpy) for every step and the build.
+        return subprocess.call([str(python), '-u', str(Path(__file__).resolve()), *sys.argv[1:]],
                                env=dict(os.environ, TMST_SETUP_AGAIN='1'))
     if PACKAGES.is_dir() and str(PACKAGES) not in sys.path:
-        sys.path.insert(0, str(PACKAGES))
+        # After the Python's own: these may be an older one's (.setup/venv before runtime/python).
+        sys.path.append(str(PACKAGES))
     open_details()
     try:
         for n, step in enumerate(STEPS, 1):

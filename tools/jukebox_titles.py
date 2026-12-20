@@ -92,11 +92,12 @@ MADE = {
 KEEP = {
     't2-music/console': {'bruce.bgm', 'devil.bgm', 'jack2.bgm', 'lee.bgm', 'michelle.bgm', 'pjack.bgm'}
     | {f't2-{n}.bgm' for n in ('anna', 'armor-king', 'baek', 'ganryu', 'heihachi', 'jun', 'kazuya', 'king',
-                               'kuma', 'kunimitsu', 'law', 'lei', 'nina', 'paul', 'roger', 'wang', 'yoshimitsu')},
+                               'kuma', 'kunimitsu', 'law', 'lei', 'nina', 'paul', 'roger', 'wang', 'yoshimitsu',
+                               'music-10')},
     't2-music/arcade': {f't2-{n}.bgm' for n in (
         'anna', 'armor-king', 'baek', 'bruce', 'devil', 'ganryu', 'heihachi', 'jack-2', 'jun', 'kazuya', 'king',
         'kuma', 'kunimitsu', 'law', 'lee', 'lei', 'michelle', 'nina', 'paul', 'pjack', 'roger', 'wang',
-        'yoshimitsu')},
+        'yoshimitsu', 'music-10')},
     't1-music/console': {'t1-venezia.bgm'},       # Tekken 1's Venezia stage (tmst_t1_stage_music)
     't1-music/arcade': {'t1-venezia.bgm'},
     'ttt-music/console': {f'ps2-{n}.bgm' for n in (

@@ -90,6 +90,7 @@ extern uint32_t iso_sector_count(void *handle);
 extern int iso_track_is_audio(void *handle, int track);
 /* The Expanded's TTT1 roster (weak: absent without it). */
 extern const char *tekken3_guest_key(unsigned id) __attribute__((weak));
+extern int tekken3_dr_character(unsigned id) __attribute__((weak));   /* 1.6.0: -1 for no DR character */
 extern unsigned tekken3_ttt1_grid_character(unsigned cell) __attribute__((weak));
 /* The Expanded's grid page (0 its stock one, 1 the Tag page), -1 where L2 /
  * R2 switch nothing. */
@@ -99,7 +100,7 @@ enum { SCREEN = 0x800ae204, PHASE = 0x800ae224, MODE = 0x800afa88, TEAM_BATTLE =
        GRID_BLOCK = 0x800b8d70, TEAM_SIZE = 1, STOCK_GRID = 0x80022768,
        XA_TABLE = 0x80024d78, XA_COUNT = 50, MUSIC_TABLE = 0x80024fd0, MUSIC_IDS = 32, MUSIC_OPTION = 0x80097f05,
        RECORDS = 0x80097d40, P1_ID = 0x800add5c, P2_ID = 0x800add5e, P1_COSTUME = 0x800add98, P2_COSTUME = 0x800add9a,
-       STOCK = 21, GUEST_FIRST = 23, PANDA_ID = 41, TIGER_ID = 42, KUMA_ID = 11, EDDY_ID = 8,
+       STOCK = 21, GUEST_FIRST = 23, EDDY_ID = 8,
        MAX_TRACKS = 192, NAME = 64, TITLE = 96, MAX_KEYS = 96, KEY = 32,
        FILE_LEVEL = 7600,      /* the .bgm packs, per 10 000 */
        /* The disc's XA decodes to RMS 5 900..10 800 (xa 2, 9, 21, 29, 35,
@@ -444,12 +445,31 @@ static Choice *default_of(const char *key) {
     for (unsigned i = 0; i < default_count; i++) if (!strcmp(defaults[i].key, key)) return &defaults[i];
     return NULL;
 }
+/* Up to 1.2.0 the IDs 41 and 42 were taken for Panda and Tiger, but they are
+ * the Expanded 1.6.0's first DR characters: what was chosen for those was
+ * saved under "panda" and "tiger" (issue #47). Theirs again, unless they
+ * have a line of their own. */
+static void rename_old_key(const char *was, const char *key) {
+    unsigned n = 0;
+    int own = 0;
+    for (unsigned i = 0; i < choice_count; i++) own |= !strcmp(choices[i].key, key);
+    for (unsigned i = 0; i < choice_count; i++) {
+        Choice c = choices[i];
+        if (!strcmp(c.key, was)) {
+            if (own) continue;
+            snprintf(c.key, KEY, "%s", key); own = 1;
+        }
+        choices[n++] = c;
+    }
+    choice_count = n;
+}
 static void load_choices(void) {
     choices_loaded = 1;
     char path[4200]; saves_path(path, sizeof path);
     FILE *f = path[0] ? fopen(path, "rb") : NULL;
     choice_count = read_choices(f, choices);
     if (f) fclose(f);
+    rename_old_key("panda", "deviljin"); rename_old_key("tiger", "asuka");
     memcpy(saved, choices, sizeof choices); saved_count = choice_count;
 }
 static void save_choices(void) {
@@ -676,19 +696,21 @@ static Choice *heard_choice(const char *key) {
 }
 
 /* ---- fighters ------------------------------------------------------------- */
-/* A guest's name: <mods/ttt1>/<Key>-T3-label.txt, whatever the key's case. */
-static void guest_label(const char *key, char *out, size_t size) {
+/* A guest's name: <mods/ttt1>/<Key>-T3-label.txt (a DR character's
+ * <Key>-DR-label.txt), whatever the key's case. */
+static void guest_label(const char *key, int dr, char *out, size_t size) {
+    const char *family = dr ? "DR" : "T3";
     snprintf(out, size, "%s", key);
     char dir[4200]; snprintf(dir, sizeof dir, "%smods/ttt1", game_exe_dir());
 #ifdef _WIN32
-    char pattern[4300]; snprintf(pattern, sizeof pattern, "%s\\%s-T3-label.txt", dir, key);
+    char pattern[4300]; snprintf(pattern, sizeof pattern, "%s\\%s-%s-label.txt", dir, key, family);
     WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(pattern, &fd);     /* case-insensitive on Windows */
     char path[4400] = "";
     if (h != INVALID_HANDLE_VALUE) { snprintf(path, sizeof path, "%s\\%s", dir, fd.cFileName); FindClose(h); }
 #else
     char path[4400] = "";
     DIR *d = opendir(dir); struct dirent *e;
-    char want[96]; snprintf(want, sizeof want, "%s-T3-label.txt", key);
+    char want[96]; snprintf(want, sizeof want, "%s-%s-label.txt", key, family);
     while (d && (e = readdir(d))) if (!strcasecmp(e->d_name, want)) { snprintf(path, sizeof path, "%s/%s", dir, e->d_name); break; }
     if (d) closedir(d);
 #endif
@@ -698,16 +720,12 @@ static void guest_label(const char *key, char *out, size_t size) {
 }
 static const char *fighter_key(unsigned id) {
     if (id < STOCK) return stock_keys[id];
-    if (id == PANDA_ID) return "panda";
-    if (id == TIGER_ID) return "tiger";
     return id >= GUEST_FIRST && tekken3_guest_key ? tekken3_guest_key(id) : NULL;
 }
 static void fighter_name(unsigned id, char *out, size_t size) {
     if (id < STOCK) { snprintf(out, size, "%s", stock_names[id]); return; }
-    if (id == PANDA_ID) { snprintf(out, size, "PANDA"); return; }
-    if (id == TIGER_ID) { snprintf(out, size, "TIGER"); return; }
     const char *key = fighter_key(id);
-    if (key) guest_label(key, out, size); else snprintf(out, size, "FIGHTER");
+    if (key) guest_label(key, tekken3_dr_character && tekken3_dr_character(id) >= 0, out, size); else snprintf(out, size, "FIGHTER");
 }
 static unsigned grid_character(unsigned cell) {
     if (tekken3_ttt1_grid_character) return tekken3_ttt1_grid_character(cell);
@@ -762,8 +780,7 @@ static void find_default(unsigned id, const char *key) {
     Choice *d = default_of(key);
     for (unsigned i = 0; d && i < cats[d->cat].count; i++)
         if (!strcmp(cats[d->cat].track[i].name, d->name)) { default_cat = d->cat; default_sel = (int)i; return; }
-    unsigned costume = id == PANDA_ID ? 1 : id == TIGER_ID ? 2 : 0, fid = id == PANDA_ID ? KUMA_ID : id == TIGER_ID ? EDDY_ID : id;
-    int music = record_music(fid, costume);
+    int music = record_music(id, 0);
     unsigned mode = psx_mod_read_byte(MUSIC_OPTION);
     if (music < 0 || music >= MUSIC_IDS) return;
     if (mode > 1) mode = 0;
@@ -1311,14 +1328,11 @@ static Choice *opponent_choice(const char **key) {
     fight_fighter(&fid, &costume);
     Choice *c = NULL;
     *key = NULL;
-    /* Kuma's second costume is Panda, Eddy's third Tiger: their own choice
-     * first, then their fighter's. The fighters' choices are the Jukebox's:
-     * without it (the player only, issue #9.2) none. */
-    if (on) {
-        if (fid == KUMA_ID && costume == 1 && (c = heard_choice("panda"))) *key = "panda";
-        else if (fid == EDDY_ID && costume == 2 && (c = heard_choice("tiger"))) *key = "tiger";
-        else if ((*key = fighter_key(fid))) c = heard_choice(*key);
-    }
+    /* Panda (Kuma's second costume) has Kuma's choice; Tiger (Eddy's third)
+     * has a piece of his own in the game, which plays, never Eddy's choice
+     * (issue #47). The fighters' choices are the Jukebox's: without it (the
+     * player only, issue #9.2) none. */
+    if (on && !(fid == EDDY_ID && costume == 2) && (*key = fighter_key(fid))) c = heard_choice(*key);
     /* Tournament Mode's match (src/tournament/tmst_tournament.c): its
      * piece, unless the player chose one for this opponent. */
     const char *t_key, *t_cat, *t_name;

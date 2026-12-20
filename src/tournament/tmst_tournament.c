@@ -78,9 +78,10 @@ extern unsigned tekken3_ttt1_grid_character(unsigned cell) __attribute__((weak))
 extern int tekken3_dr_character(unsigned id) __attribute__((weak));
 extern int tekken3_guest_id(const char *key) __attribute__((weak));
 extern int tekken3_ttt1_selector_page(void) __attribute__((weak));
-/* The Expanded's MOVESET card and the CPU's moves (weak too). */
+/* The Expanded's MOVESET card and the CPU's moves (weak too; the second's
+ * result, an int up to 1.6.0, is never read). */
 extern int tekken3_native_moves_available(unsigned id) __attribute__((weak));
-extern int tekken3_native_moves_assign(unsigned slot, unsigned id, int ttt1) __attribute__((weak));
+extern const char *tekken3_native_moves_assign(unsigned slot, unsigned id, unsigned toss) __attribute__((weak));
 /* A guest that switches movesets on a button (Unknown). */
 extern int tekken3_guest_switches_on_button(unsigned player) __attribute__((weak));
 /* A native drawn by its TTT1 model with a triangle (RP) model of its own: R1
@@ -469,11 +470,29 @@ static int opponent_extras(const Fighter *f, int *skins, unsigned *costumes) {
     if (f->id >= STOCK || !strcmp(f->key, "panda") || !strcmp(f->key, "tiger")) return 0;
     return tmst_skins_extras(f->id, skins, costumes, 8);
 }
+/* The Legacy Costume Pack on: a boss's own costume in its tournament
+ * (tmst_costume_boss, issue #42), over the player's category or key. 0: none,
+ * or its Legacy files are not there (dressed as the other opponents). */
+static int boss_costume(const Fighter *f, TmstCostume *c) {
+    unsigned id = f->id;
+    int cat, number;
+    if (!tmst_costume_boss(tm.tourney, f->key, &cat, &number) || !tmst_legacy_on()) return 0;
+    if (cat == TMST_CAT_LEGACY) {
+        int v = tmst_legacy_variant(id, number);
+        if (v < 0) return 0;
+        *c = (TmstCostume){v, 0, 0, -1};
+    } else if (id < STOCK)
+        *c = tmst_costume_native_cat(cat, number, f->key, native_has, &id, (int)(psx_mod_read_word(THIRD_COSTUMES) >> id & 1), 0, 0);
+    else *c = tmst_costume_guest_cat(cat, number, tekken3_guest_costume_files ? tekken3_guest_costume_files(id) : 1u, 0, 0);
+    return 1;
+}
 /* An opponent's TTT1 model (a native's; -1 none) and game costume; *skin
  * (may be NULL) its skin, -1 none. */
 static TmstCostume opponent_costume_skin(const Fighter *f, int *skin) {
     unsigned id = f->id;
+    TmstCostume own;
     if (skin) *skin = -1;
+    if (boss_costume(f, &own)) return own;
     /* CPU COSTUME = RANDOM (the user's request, 2026-12-13), the Free Tournament alone: one of
      * all of the opponent's rows, drawn for the match (this run's seed: another run, another
      * draw); Panda and Tiger (fighters of their own here) as before. */
@@ -633,6 +652,8 @@ static void place_opponent(void) {
         psx_mod_write_byte(TEAMS + TEAM_STRIDE + (uint32_t)i, (uint8_t)(f->id * 4 + c.costume));
         tmst_log("tournament: the CPU's member %d is %s (ID %u, costume %u, TTT1 model %d; the player's key %d)", i + 1,
                  f->name, f->id, c.costume, c.variant, player_key());
+        TmstCostume own;
+        if (boss_costume(f, &own)) tmst_log("tournament: %s in the boss's own costume (the Legacy Costume Pack is on)", f->name);
     }
     member_on(0);
     psx_mod_write_byte(TEAMS + TEAM_STRIDE + T_SIZE, 0);
@@ -824,6 +845,22 @@ static void embu_restore(void) {
  * Finals of the same run without their intro (1.5.1 test: Heihachi's, then
  * neither Devil's nor True Ogre's). */
 static void intro_new_match(void) { intro.played_match = -2; }
+/* tmst_core.h: a native boss's files in its intro. The Expanded asks no one for
+ * a cinematic's native model (its costume gives it: Heihachi, Ogre and True Ogre
+ * came in their P1 there), so the files of its own costume are handed over
+ * under that name (a guest's costume goes through model_hook there too). */
+const char *tmst_tournament_intro_file(const char *path, char *out, unsigned size) {
+    if (!intro.playing || mt.opponent < 0) return NULL;
+    for (int i = 0; i < team_size(); i++) {
+        const Fighter *f = member_fighter(i);
+        TmstCostume c;
+        if (f->id >= STOCK || !boss_costume(f, &c) || !tmst_costume_intro_path(path, f->key, c, out, size)) continue;
+        const char *dot = strrchr(out, '.');
+        if (dot && !strcmp(dot, ".3dm")) tmst_log("tournament: %s's intro in the boss's own costume: %s", f->name, out);
+        return out;
+    }
+    return NULL;
+}
 static int intro_phase(int alone) {
     const char *e = getenv("TMST_BOSS_INTRO_PHASE");
     return e && *e ? atoi(e) : alone ? ALONE_PHASE : INTRO_PHASE;
@@ -1071,6 +1108,8 @@ static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
     if (!f || id < STOCK) return TMST_MODEL_PASS;
     TmstCostume legacy = opponent_costume(f);
     if (legacy.variant >= 5) { costume_told(f, "LEGACY costume", legacy.variant); return legacy.variant; }
+    TmstCostume own;                          /* a boss's own (Kazuya's, Unknown's TTT P1) */
+    if (boss_costume(f, &own)) { costume_told(f, "the boss's own costume", (int)own.costume); return (int)own.costume; }
     /* RANDOM's (the Free Tournament): the costume drawn, not the player's key's. */
     if (tm.tourney == TMST_TOURNEY_FREE && tmst_skins_cpu_random()) {
         costume_told(f, "RANDOM costume", (int)legacy.costume);

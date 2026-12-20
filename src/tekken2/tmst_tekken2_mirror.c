@@ -5,7 +5,7 @@
  * the one the engine draws (T2MR).
  *
  * As Tekken 2 draws it (its GPU lists in MAME): the mirror shows the last
- * frame, on upright panels half see-through, the picture squeezed but not
+ * frame, on upright panels (opaque here), the picture squeezed but not
  * flipped. Tekken 3 draws into its one frame buffer (368 x 480 at 0, 0): at
  * each frame's end a copy of the screen under the gauges goes into the
  * arena's VRAM (x 576..831; the PS1 arena's own pictures, which the stage
@@ -392,11 +392,13 @@ static void panels(const CPUState *cpu, const int32_t *m) {
             unsigned u0 = MIRROR_W * (unsigned)k / (unsigned)n, u1 = MIRROR_W * (unsigned)(k + 1) / (unsigned)n - 1;
             unsigned v1 = (unsigned)(part ? s_part.h1 : s_part.h0) - 1;
             const unsigned us[4] = { u0, u1, u0, u1 }, vs[4] = { 0, 0, v1, v1 };
-            /* 15-bit, half the picture and half what is behind */
+            /* 15-bit, opaque (L13): drawn half see-through, only the pixels
+             * with the mask bit were blended, which the effects leave on all
+             * of their quads, black too: dark squares round them */
             uint32_t page = 0x100u | (part ? 0x10u : 0) | MIRROR_X / 64;
             uint32_t pk = take(PANEL_WORDS);
             if (!pk) return;
-            psx_mod_write_word(pk + 4, 0x2fu << 24 | 0x808080u);
+            psx_mod_write_word(pk + 4, 0x2du << 24 | 0x808080u);
             for (int c = 0; c < 4; c++) {
                 uint32_t uv = us[c] | vs[c] << 8;
                 if (c == 1) uv |= page << 16;

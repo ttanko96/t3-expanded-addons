@@ -3,7 +3,36 @@
 # add-on's sources only; src/compat/ turns a missing one into a mod that
 # switches itself off instead of a build error. Names, not version numbers.
 
+# The Expanded's own sources (src/*.c, *.h) as one text without white space:
+# its author splits and moves files between releases, so what a file does not
+# name by itself is looked for in all of them.
+function(_tmst_game_sources out)
+    file(GLOB _files "${CMAKE_SOURCE_DIR}/src/*.c" "${CMAKE_SOURCE_DIR}/src/*.h")
+    set(_all "")
+    foreach(_file IN LISTS _files)
+        file(READ "${_file}" _text)
+        string(APPEND _all "${_text}\n")
+    endforeach()
+    foreach(_blank " " "\t" "\r" "\n")
+        string(REPLACE "${_blank}" "" _all "${_all}")
+    endforeach()
+    set(${out} "${_all}" PARENT_SCOPE)
+endfunction()
+
+# TRUE when every text given is in _game (white space aside).
+macro(_tmst_game_has out)
+    set(${out} TRUE)
+    foreach(_want ${ARGN})
+        string(REPLACE " " "" _want "${_want}")
+        string(FIND "${_game}" "${_want}" _want_at)
+        if(_want_at EQUAL -1)
+            set(${out} FALSE)
+        endif()
+    endforeach()
+endmacro()
+
 function(tmst_detect_features out)
+    _tmst_game_sources(_game)
     set(_header "${CMAKE_SOURCE_DIR}/psxrecomp/runtime/include/mod_plugins.h")
     set(_defs "")
     if(EXISTS "${_header}")
@@ -70,14 +99,17 @@ function(tmst_detect_features out)
     endif()
     # GAME OPTION's STAGES row given TEKKEN 2 (issue #11): the engine, GAME
     # OPTION's rows and the stage source's decision, called from other files.
-    set(_text "")
-    if(EXISTS "${CMAKE_SOURCE_DIR}/src/tekken3_stage_source.h")
-        file(READ "${CMAKE_SOURCE_DIR}/src/tekken3_stage_source.h" _text)
-    endif()
-    string(FIND "${_text}" "void tekken3_stage_source_decide(unsigned mode, int player, const char *guest, int arena)" _at1)
-    string(FIND "${_text}" "int tekken3_stage_source_load_arena(void)" _at2)
-    if(_engine AND "TMST_HAS_GAME_OPTIONS=1" IN_LIST _defs AND NOT _at1 EQUAL -1 AND NOT _at2 EQUAL -1)
+    # The decision has the guest's own TTT stage too after 1.6.0
+    # (STAGE_DECIDE_GUEST_STAGE: one parameter more).
+    _tmst_game_has(_decide "void tekken3_stage_source_decide(unsigned mode, int player, const char *guest, int arena)")
+    _tmst_game_has(_decide_guest
+        "void tekken3_stage_source_decide(unsigned mode, int player, const char *guest, int guest_stage, int arena)")
+    _tmst_game_has(_load "int tekken3_stage_source_load_arena(void)")
+    if(_engine AND "TMST_HAS_GAME_OPTIONS=1" IN_LIST _defs AND _load AND (_decide OR _decide_guest))
         list(APPEND _defs "TMST_HAS_STAGE_OPTION=1")
+        if(_decide_guest)
+            list(APPEND _defs "TMST_HAS_STAGE_DECIDE_GUEST_STAGE=1")
+        endif()
     endif()
     # Unknown's wolf (src/tekken3_ttt1_wolf.c, built with TTT1 Characters):
     # its two entry points, wrapped to keep the wolf to Unknown's own fights
@@ -102,26 +134,19 @@ function(tmst_detect_features out)
             list(APPEND _defs "TMST_HAS_WOLF_CINE=1")
         endif()
     endif()
-    # The guest's generation (src/tekken3_ttt1_roster.c, built with TTT1
-    # Characters): Big Head Mode moves it when its row turns the voices up or
-    # down, so the guest's voice bank is read again (Local #2).
-    set(_text "")
-    if(EXISTS "${CMAKE_SOURCE_DIR}/src/tekken3_ttt1_roster.c")
-        file(READ "${CMAKE_SOURCE_DIR}/src/tekken3_ttt1_roster.c" _text)
-    endif()
-    string(FIND "${_text}" "unsigned tekken3_guest_generation(unsigned player){" _at)
-    if(NOT _at EQUAL -1 AND (NOT DEFINED TEKKEN3_TTT1_CHARACTERS OR TEKKEN3_TTT1_CHARACTERS))
+    # The guest's generation (src/tekken3_ttt1_roster.c, after 1.6.0
+    # tekken3_ttt1_catalog.c, built with TTT1 Characters): Big Head Mode moves
+    # it when its row turns the voices up or down, so the guest's voice bank is
+    # read again (Local #2).
+    _tmst_game_has(_found "unsigned tekken3_guest_generation(unsigned player){")
+    if(_found AND (NOT DEFINED TEKKEN3_TTT1_CHARACTERS OR TEKKEN3_TTT1_CHARACTERS))
         list(APPEND _defs "TMST_HAS_GUEST_GENERATION=1")
     endif()
-    # Tetsujin's tail on Roger's moves (src/tekken3_ttt1_mod.c, built with
-    # TTT1 Characters): Big Head Mode carries its root out with the grown
-    # hips (issue #30).
-    set(_text "")
-    if(EXISTS "${CMAKE_SOURCE_DIR}/src/tekken3_ttt1_mod.c")
-        file(READ "${CMAKE_SOURCE_DIR}/src/tekken3_ttt1_mod.c" _text)
-    endif()
-    string(FIND "${_text}" "int tekken3_ttt1_tail(unsigned player,unsigned parity) {" _at)
-    if(NOT _at EQUAL -1 AND (NOT DEFINED TEKKEN3_TTT1_CHARACTERS OR TEKKEN3_TTT1_CHARACTERS))
+    # Tetsujin's tail on Roger's moves (src/tekken3_ttt1_mod.c, after 1.6.0
+    # tekken3_ttt1_accessories.c, built with TTT1 Characters): Big Head Mode
+    # carries its root out with the grown hips (issue #30).
+    _tmst_game_has(_found "int tekken3_ttt1_tail(unsigned player,unsigned parity) {")
+    if(_found AND (NOT DEFINED TEKKEN3_TTT1_CHARACTERS OR TEKKEN3_TTT1_CHARACTERS))
         list(APPEND _defs "TMST_HAS_TETSUJIN_TAIL=1")
     endif()
     # The CPU's TTT1 models and guest costumes (tmst.tournament: the player's
@@ -135,17 +160,19 @@ function(tmst_detect_features out)
     string(FIND "${_moves}" "int tekken3_cpu_guest_costume(unsigned slot,unsigned id,unsigned have)" _c3)
     if(NOT _c1 EQUAL -1 AND NOT _c2 EQUAL -1 AND NOT _c3 EQUAL -1)
         list(APPEND _defs "TMST_HAS_CPU_COSTUME=1")
+        # The fight's set-up, before its arena (B167): the school uniforms'
+        # costume is settled there (src/skins/tmst_skins.c, issue #49).
+        string(FIND "${_moves}" "void tekken3_cpu_costume_fight_set_up(void)" _c4)
+        if(NOT _c4 EQUAL -1)
+            list(APPEND _defs "TMST_HAS_CPU_COSTUME_SET_UP=1")
+        endif()
     endif()
     # The Legacy Costume Pack (src/legacy/tmst_legacy.c): the Expanded reads
-    # a native's TTT1 variants P1..P8 by file and answers which it has.
-    set(_ttt1mod "")
-    if(EXISTS "${CMAKE_SOURCE_DIR}/src/tekken3_ttt1_mod.c")
-        file(READ "${CMAKE_SOURCE_DIR}/src/tekken3_ttt1_mod.c" _ttt1mod)
-    endif()
-    string(FIND "${_ttt1mod}" "int tekken3_ttt1_native_variant_file(unsigned id,unsigned v)" _l1)
-    string(FIND "${_ttt1mod}" "NATIVE_VARIANTS=8" _l2)
-    string(FIND "${_ttt1mod}" "-Native-TTT1-arcade-P%u.3dm" _l3)
-    if(NOT _l1 EQUAL -1 AND NOT _l2 EQUAL -1 AND NOT _l3 EQUAL -1)
+    # a native's TTT1 variants P1..P8 by file and answers which it has
+    # (src/tekken3_ttt1_mod.c, after 1.6.0 tekken3_ttt1_native_models.c).
+    _tmst_game_has(_found "int tekken3_ttt1_native_variant_file(unsigned id,unsigned v) {"
+                   "NATIVE_VARIANTS=8" "-Native-TTT1-arcade-P%u.3dm")
+    if(_found)
         list(APPEND _defs "TMST_HAS_LEGACY_MODELS=1")
     endif()
     # A gallery card a mod lists (Tekken3OutfitEntry.extra): not in the stock

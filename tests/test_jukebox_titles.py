@@ -57,14 +57,14 @@ class JukeboxTitlesTest(unittest.TestCase):
 
     def test_pieces_not_named_not_made(self) -> None:
         (jukebox_titles.DEFAULTS / 'tekken2-arcade.txt').write_text(
-            't2-paul.bgm = Paul --disable\nt2-music-10.bgm = Ten\n', encoding='utf-8')
+            't2-paul.bgm = Paul --disable\nt2-music-15.bgm = Ten\n', encoding='utf-8')
         (jukebox_titles.DEFAULTS / 'tekken1-arcade.txt').write_text('t2-new.bgm = New (T1)\n', encoding='utf-8')
-        (jukebox_titles.DEFAULTS / 'tekken2-console.txt').write_text('t2-music-10.bgm = Ten --disable\n', encoding='utf-8')
-        pieces = ['t2-paul.bgm', 't2-new.bgm', 't2-music-10.bgm', 't2-music-18.bgm']
+        (jukebox_titles.DEFAULTS / 'tekken2-console.txt').write_text('t2-music-15.bgm = Ten --disable\n', encoding='utf-8')
+        pieces = ['t2-paul.bgm', 't2-new.bgm', 't2-music-15.bgm', 't2-music-18.bgm']
         # t2-paul: the Tournament's (KEEP); t2-new: Tekken 1's list names it; t2-music-18: no list.
         self.assertEqual(jukebox_titles.skipped('t2-music/arcade', pieces), ['t2-music-18.bgm'])
-        self.assertEqual(jukebox_titles.skipped('t2-music/console', ['t2-music-10.bgm', 't2-paul.bgm']),
-                         ['t2-music-10.bgm'])
+        self.assertEqual(jukebox_titles.skipped('t2-music/console', ['t2-music-15.bgm', 't2-paul.bgm']),
+                         ['t2-music-15.bgm'])
         (jukebox_titles.DEFAULTS / 'tekken1-arcade.txt').unlink()
         self.assertEqual(jukebox_titles.skipped('t2-music/arcade', pieces), ['t2-music-18.bgm', 't2-new.bgm'])
 

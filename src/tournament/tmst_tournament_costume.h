@@ -61,6 +61,20 @@ TmstCostume tmst_costume_native_cat(int cat, int number, const char *who, TmstHa
                                     int third_unlocked, int extras, unsigned draw);
 TmstCostume tmst_costume_guest_cat(int cat, int number, unsigned have, int extras, unsigned draw);
 
+/* With the Legacy Costume Pack on (the user's request, 2026-12-19, with issue
+ * #42): the bosses' own costume, whatever the player's category or key, in
+ * the fights and the intros: T1 Heihachi LEGACY 3; T2 Kazuya TTT P1, Devil
+ * LEGACY 1; T3 Ogre and True Ogre T3 P1 (on the TTT1 model: its RP, the TTT
+ * category's number 3); TTT Unknown TTT P1. Tournament t's (TMST_TOURNEY_*)
+ * for `who`: 1 with its category and number, 0 none. */
+int tmst_costume_boss(int t, const char *who, int *cat, int *number);
+/* In a cinematic the Expanded draws a native by its costume alone (its
+ * src/tekken3_ttt1_mod.c cine_native: the model P1, P2 or P5 for costume 0, 1,
+ * 2). `path` such a file of the native `who` (<root>/<Who>-Native-TTT1-arcade-
+ * P<n>.<ext>) in c's costume: 1 and the same file of c's model in `out`; 0
+ * another file, no TTT1 model, or that model already. */
+int tmst_costume_intro_path(const char *path, const char *who, TmstCostume c, char *out, unsigned size);
+
 #ifdef __cplusplus
 }
 #endif

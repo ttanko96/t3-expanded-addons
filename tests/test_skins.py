@@ -36,6 +36,33 @@ class SkinRowsTest(unittest.TestCase):
         rows = [tuple(line.rsplit(' ', 5)) for line in out]
         return rows if cards else [r[:5] for r in rows] if skins else [r[:4] for r in rows]
 
+    def test_pack_costume(self):
+        # Local #9: Jarkins' copies of the import (mods/jarkins-stock) absent, a costume is a pack's
+        # only where the pack's own files are installed; the import's keeps its TTT row.
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            ttt1, pack = base / 'mods/ttt1', base / 'mods/jarkins-guests/joker/data'
+            ttt1.mkdir(parents=True); pack.mkdir(parents=True)
+            name = 'Kazuya-TTT1-arcade-P2'
+
+            def put(folder, model, tim):
+                (folder / (name + '.3dm')).write_bytes(model)
+                (folder / (name + '.tim')).write_bytes(tim)
+
+            def packs():
+                return subprocess.run([str(self.exe), 'packs', base.as_posix() + '/', 'Kazuya', '2', 'joker'],
+                                      check=True, capture_output=True, text=True).stdout.strip()
+
+            put(pack, b'model' * 3000, b'joker' * 3000)
+            put(ttt1, b'model' * 3000, b'joker' * 3000)
+            self.assertEqual(packs(), '1')
+            put(ttt1, b'model' * 3000, b'stock' * 3000)     # the same model, the import's paint
+            self.assertEqual(packs(), '0')
+            put(ttt1, b'model' * 3000 + b'x', b'joker' * 3000)
+            self.assertEqual(packs(), '0')
+            (ttt1 / (name + '.3dm')).unlink()
+            self.assertEqual(packs(), '0')
+
     def test_native_without_ttt1(self):
         # Paul without the import: the game's two costumes; the third on Start once unlocked.
         self.assertEqual(self.rows(0), [('P1', SQUARE, '0', '-1'), ('P2', CROSS, '1', '-1')])
@@ -149,23 +176,54 @@ class SkinRowsTest(unittest.TestCase):
         out = subprocess.run(args, check=True, capture_output=True, text=True,
                              env={**os.environ, 'TMST_RANDOM': '8'}).stdout.splitlines()
         self.assertEqual(out, ['T3 P1', 'T3 P2', 'T3 P3', 'TTT P1', 'TTT P2', 'LEGACY 1', 'EXTRA 1', 'T3 P1'])
+        # with the add-ons' cards (issue #44: not in the Free Tournament)
+        out = subprocess.run(args, check=True, capture_output=True, text=True,
+                             env={**os.environ, 'TMST_RANDOM': '8', 'TMST_CPU': 'cards'}).stdout.splitlines()
+        self.assertEqual(out[6:], ['EXTRA 1', 'EXTRA 2'])
         # a fighter without rows: none
         out = subprocess.run([str(self.exe), 'rows', '22', '0', '0', '0', '0', '0', '0'], check=True, capture_output=True,
                              text=True, env={**os.environ, 'TMST_RANDOM': '1'}).stdout.split()
         self.assertEqual(out, ['-'])
 
-    def fill(self, own, extras, legacies, draws):
-        out = subprocess.run([str(self.exe), 'fill', str(own), str(extras), str(legacies), str(draws)],
-                             check=True, capture_output=True, text=True).stdout.splitlines()
-        return [tuple(line.split()) for line in out]
+    def test_team_battle_cpu_pool(self):
+        # Issue #43: a CPU member draws from CPU COSTUME's pool: TTT P1, P2 or the T3 rows; no LEGACY, no EXTRA
+        def pool(pick, *row, costume=0):
+            out = subprocess.run([str(self.exe), 'rows', *map(str, row)], check=True, capture_output=True, text=True,
+                                 env={**os.environ, 'TMST_RANDOM': '6', 'TMST_CPU': pick, 'TMST_COSTUME': str(costume)}).stdout
+            return out.splitlines()
+        jin = (9, 0, 1, 1, 0x1f, 0, 0, '00000', '0:8000', 'L:5')
+        self.assertEqual(pool('ttt', *jin), ['TTT P1', 'TTT P2'] * 3)
+        self.assertEqual(pool('t3', *jin), ['T3 P1', 'T3 P2', 'T3 P3'] * 2)
+        # Xiaoyu's random cell (TTT P3) is RANDOM's alone; Gun Jack's T3 P3 on its PS1 model counts
+        self.assertEqual(set(pool('ttt', 7, 0, 1, 1, 0x9f, 0, 0)), {'TTT P1', 'TTT P2'})
+        self.assertEqual(set(pool('t3', 16, 0, 1, 1, 0x0f, 0, 0)), {'T3 P1', 'T3 P2', 'T3 P3'})
+        # a guest: TTT P1, P2; nothing of Tekken 3's. Gon: Tekken 3's alone. No import: the Expanded's
+        self.assertEqual(set(pool('ttt', 30, 1, 0, 0, 0, 7, 0)), {'TTT P1', 'TTT P2'})
+        self.assertEqual(set(pool('t3', 30, 1, 0, 0, 0, 7, 0)), {'-'})
+        self.assertEqual(set(pool('ttt', 17, 0, 0, 0, 0, 0, 0)), {'-'})
+        self.assertEqual(set(pool('t3', 17, 0, 0, 0, 0, 0, 0)), {'T3 P1', 'T3 P2'})
+        self.assertEqual(set(pool('t3', 0, 0, 0, 0, 0, 0, 0)), {'-'})
+        # Kuma stays Kuma, Panda Panda; Eddy Eddy, Tiger Tiger
+        self.assertEqual(set(pool('ttt', 11, 0, 0, 1, 0x0f, 0, 0)), {'TTT P1'})
+        self.assertEqual(set(pool('ttt', 11, 0, 0, 1, 0x0f, 0, 0, costume=1)), {'TTT P2'})
+        self.assertEqual(set(pool('t3', 8, 0, 1, 1, 0x1f, 0, 0)), {'T3 P1', 'T3 P2'})
+        self.assertEqual(set(pool('t3', 8, 0, 1, 1, 0x1f, 0, 0, costume=2)), {'T3 P3'})
 
     def test_random_fill_pool(self):
-        # Team Battle's Random fill: the Expanded's entries, then the skins, then the LEGACY costumes, each once
-        self.assertEqual(self.fill(3, 2, 1, 6), [('OWN', '-1')] * 3 + [('EXTRA', '0'), ('EXTRA', '1'), ('LEGACY', '0')])
-        # nothing of ours: always the Expanded's draw; its entries at least one
-        self.assertEqual(set(self.fill(1, 0, 0, 5)), {('OWN', '-1')})
-        self.assertEqual(self.fill(0, 1, 2, 3), [('OWN', '-1'), ('EXTRA', '0'), ('LEGACY', '0')])
-        self.assertEqual(self.fill(1, 0, 2, 3), [('OWN', '-1'), ('LEGACY', '0'), ('LEGACY', '1')])
+        # Team Battle's Random fill: every row, whatever CPU COSTUME says; an add-on's cards too (issue #44)
+        def pool(*row, costume=0, draws=8):
+            out = subprocess.run([str(self.exe), 'rows', *map(str, row)], check=True, capture_output=True, text=True,
+                                 env={**os.environ, 'TMST_RANDOM': str(draws), 'TMST_CPU': 'fill', 'TMST_COSTUME': str(costume)}).stdout
+            return out.splitlines()
+        self.assertEqual(pool(9, 0, 1, 1, 0x1f, 0, 0, '00000', '0:8000,-1:4000:3', 'L:5'),
+                         ['T3 P1', 'T3 P2', 'T3 P3', 'TTT P1', 'TTT P2', 'LEGACY 1', 'EXTRA 1', 'EXTRA 2'])
+        # a guest's costumes, its LEGACY too
+        self.assertEqual(pool(30, 1, 0, 0, 0, 7, 0, 'L:5', draws=4), ['TTT P1', 'TTT P2', 'TTT P3', 'LEGACY 1'])
+        # Kuma stays Kuma, Panda Panda; Eddy Eddy, Tiger Tiger
+        self.assertEqual(set(pool(11, 0, 0, 1, 0x0f, 0, 0)), {'T3 P1', 'TTT P1'})
+        self.assertEqual(set(pool(11, 0, 0, 1, 0x0f, 0, 0, costume=1)), {'T3 P2', 'TTT P2'})
+        self.assertEqual(set(pool(8, 0, 1, 1, 0x1f, 0, 0, costume=2)), {'T3 P3'})
+        self.assertEqual(set(pool(22, 0, 0, 0, 0, 0, 0)), {'-'})
 
 
 EXPANDED = ADDON.parents[1]

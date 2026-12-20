@@ -23,6 +23,7 @@
  * Practice, Tekken Force) and the VS grid (screen 10: VS, Team Battle,
  * Tekken Ball, QUICK SELECT, Practice's dummy). Tournament Mode's grid is
  * Team Battle's: only while the player picks there (tmst_tournament_grid_state). */
+#include "psx_sdl.h"
 #include "mod_plugins.h"
 #include "memcard.h"
 #include "tmst_core.h"
@@ -49,6 +50,7 @@ extern int tekken3_dr_character(unsigned id) __attribute__((weak));
 extern unsigned tekken3_guest_costume_files(unsigned id) __attribute__((weak));
 extern int tekken3_native_moves_available(unsigned id) __attribute__((weak));
 extern int tekken3_stage_select_open(void) __attribute__((weak));
+extern int gpu_tekken3_selector_active(void) __attribute__((weak));
 extern const char *tekken3_ttt1_asset_root(void) __attribute__((weak));
 extern const char *tekken3_guest_key(unsigned id) __attribute__((weak));
 extern int tekken3_guest_sfx_pack_path(unsigned id, char *out, size_t size) __attribute__((weak));
@@ -133,7 +135,8 @@ static uint16_t previous[2] = {B_ALL, B_ALL}, hold[2];
 /* The row each slot took for each fighter (kind + 1, 0 none), kept from the
  * pick to the fights, until the modes menu: a Team Battle's members, the
  * tournament's picks before each match. */
-static struct { unsigned char kind, number, index, costume; signed char skin, variant, card; } chosen[2][IDS];
+static struct { unsigned char kind, number, index, costume; signed char skin, variant, card;
+                unsigned char filled; } chosen[2][IDS];      /* filled: drawn for a Team Battle's place, no button pressed */
 static unsigned frame;
 
 static int same_files(unsigned id, int a, int b);
@@ -259,6 +262,39 @@ static const AddonCard *card_info(unsigned id, const char *name) {
         if (addon_card[i].character == (int)id && !strcmp(addon_card[i].name, name)) return &addon_card[i];
     return NULL;
 }
+/* A guest's card drawn, not picked (issue #44): Jarkins puts a guest's pack in place on the
+ * selectors only, so the pack's files are handed over here, for a costume of the card's own
+ * (CARD_COSTUME + its place in addon_card; its own are 0..2, a LEGACY's 5..7): the Expanded
+ * asks <Name>-TTT1-arcade-P<costume + 1>.<ext> (src/tekken3_ttt1_mod.c read_model). */
+enum { CARD_COSTUME = 16 };
+#ifdef TMST_HAS_STAGE_ENGINE
+FILE *__tmst_chain_fopen(const char *path, const char *mode);   /* src/tekken2/tmst_tekken2_stages.c */
+static FILE *card_file(const AddonCard *c, const char *name, int len, const char *ext) {
+    char path[4500];
+    if (snprintf(path, sizeof path, "%smods/jarkins-guests/%s/data/%.*s-TTT1-arcade-P%d.%s", tmst_files_game_dir(), c->folder,
+                 len, name, c->costume, ext) >= (int)sizeof path) return NULL;
+    return __tmst_chain_fopen(path, "rb");
+}
+#endif
+FILE *tmst_skins_card_fopen(const char *path, const char *mode) {
+#ifdef TMST_HAS_STAGE_ENGINE
+    static const char mark[] = "-TTT1-arcade-P";
+    const char *at = path && mode && mode[0] == 'r' ? strstr(path, mark) : NULL;
+    if (!at) return NULL;
+    char *end;
+    long i = strtol(at + sizeof mark - 1, &end, 10) - 1 - CARD_COSTUME;
+    if (i < 0 || i >= addon_cards || *end != '.' || !end[1] || addon_card[i].character < TMST_NATIVES) return NULL;
+    const char *name = at;
+    while (name > path && name[-1] != '/' && name[-1] != '\\') name--;
+    FILE *f = card_file(&addon_card[i], name, (int)(at - name), end + 1);
+    if (!strcmp(end + 1, "tim")) tmst_log("skins: the card \"%s\" (%s) %s", addon_card[i].name, addon_card[i].folder,
+                                          f ? "hands over its files" : "has no files");
+    return f;
+#else
+    (void)path; (void)mode;
+    return NULL;
+#endif
+}
 /* The button the gallery hands the game for a card (tekken3_outfits.c card_button,
  * game_button): a native's Start or R3 card confirms with kick, a guest's R3 with Start. */
 static uint16_t card_press(unsigned id, uint16_t confirm) {
@@ -283,8 +319,10 @@ static int cards_of(unsigned id, int *cards, uint16_t *buttons, int max) {
 #endif
     return n;
 }
-/* A guest's costume c (1..3) whose files only a pack brings: a card names it and the TTT1
- * import has no copy of it (Jarkins keeps the import's copies in mods/jarkins-stock). */
+/* A guest's costume c (1..3) whose files only a pack brings: a card names it, the TTT1 import
+ * has no copy of it (Jarkins keeps the import's copies in mods/jarkins-stock), and the files in
+ * mods/ttt1 are one of its packs'. The copies alone do not tell: a build without
+ * workspace/ttt1-import leaves that folder empty (local #9: Kazuya's and Devil's P2 rows gone). */
 static int pack_costume(unsigned id, unsigned c) {
     cards_load();
     for (int i = 0; i < addon_cards; i++) {
@@ -292,7 +330,8 @@ static int pack_costume(unsigned id, unsigned c) {
         if (k->character != (int)id || k->costume != (int)c || !k->key[0]) continue;
         char path[4300];
         snprintf(path, sizeof path, "%smods/jarkins-stock/%s-TTT1-arcade-P%u.3dm", tmst_files_game_dir(), k->key, c);
-        return !tmst_files_exist(path);
+        if (tmst_files_exist(path)) return 0;
+        if (tmst_skin_pack_installed(tmst_files_game_dir(), k->key, c, k->folder)) return 1;
     }
     return 0;
 }
@@ -353,11 +392,10 @@ static int open_panel(unsigned slot, unsigned pad, unsigned id) {
  * turned to the card, accepted. The gallery then holds the card for the fight
  * (tekken3_outfits_card_chosen, the add-on's cue) and hands the game the card's button
  * itself for a few polls (its pending press), so the panel presses nothing. 0 when the
- * gallery cannot (a pad choosing for the other slot, a fighter it does not list). */
+ * gallery cannot (a fighter it does not list). */
 extern int __real_tekken3_outfits_open(int player);
 extern Tekken3OutfitView __real_tekken3_outfits_view(int p);
-static int take_card(unsigned slot, unsigned pad, unsigned id, int card) {
-    if (slot != pad || card < 0) return 0;
+static int gallery_take(unsigned slot, unsigned id, int card) {
     if (!__real_tekken3_outfits_open((int)slot)) {
         Tekken3OutfitView v = __real_tekken3_outfits_view((int)slot);
         tmst_log("skins: P%u's gallery did not open for card %d (fighter %u; it holds %d, locked %d, %d cards)", slot + 1, card,
@@ -378,6 +416,60 @@ static int take_card(unsigned slot, unsigned pad, unsigned id, int card) {
     tmst_log("skins: P%u takes the card \"%s\" through the gallery", slot + 1, v.name ? v.name : "");
     return 1;
 }
+/* The VS grid (local #10): the Expanded runs its gallery on the Arcade grid only, so on
+ * screen 10 it lists nobody and no card could be taken, by either side. It is run there for
+ * the one call that takes the cards, then closed as the Expanded has it: a card stays chosen
+ * until the gallery next opens. Opening it lets go of both sides' cards: both are taken again. */
+static struct { int id, card; } held[2] = {{-1, -1}, {-1, -1}};
+static int grid10_picks;               /* the fight's cards are held here: the VS grid's picks, a drawn one (issue #44) */
+/* Natives a card was held for: the add-on then goes on handing over its pack's model for the
+ * fighter, a plain costume picked later too (model_hook gives that its own). */
+static unsigned char was_carded[TMST_NATIVES];
+static void hold_cards(void) {
+    tekken3_outfits_update(0, -1, -1);
+    tekken3_outfits_update(1, held[0].id, held[1].id);
+    for (unsigned s = 0; s < 2; s++) {
+        if (held[s].card < 0) continue;
+        tekken3_outfits_connect((int)s, 1);       /* VS Mode+'s player 2: no pad of its own */
+        if (!gallery_take(s, (unsigned)held[s].id, held[s].card)) held[s].id = held[s].card = -1;
+        else if (held[s].id < TMST_NATIVES) was_carded[held[s].id] = 1;
+    }
+    tekken3_outfits_update(0, -1, -1);
+}
+static int hold_card(unsigned slot, int id, int card) {
+    if (card < 0) id = card = -1;
+    if (held[slot].id == id && held[slot].card == card) return 1;
+    held[slot].id = id; held[slot].card = card;
+    hold_cards();
+    return held[slot].card == card;
+}
+/* 1: the gallery presses the card's button; 2: taken, the panel presses it (the VS grid;
+ * Practice's dummy, chosen with the other slot's pad); 0: not taken. */
+static int take_card(unsigned slot, unsigned pad, unsigned id, int card) {
+    if (card < 0) return 0;
+    if (psx_mod_read_word(SCREEN) == VS_SCREEN) return hold_card(slot, (int)id, card) ? 2 : 0;
+    if (slot == pad) return gallery_take(slot, id, card);
+    tekken3_outfits_connect((int)slot, 1);
+    return gallery_take(slot, id, card) ? 2 : 0;
+}
+/* A card drawn, not picked (issue #44): the costume it is worn over (a guest's pack names it)
+ * and the TTT1 model its paint describes (skin.txt's model, else RP, the Expanded's
+ * start_model), a guest's costume of the card's own (CARD_COSTUME), -1 none. */
+static void card_dress(unsigned id, int card, unsigned *costume, int *variant) {
+    const Tekken3OutfitEntry *e = tekken3_outfits_entry((int)id, card);
+    const AddonCard *c = e ? card_info(id, e->name) : NULL;
+    *variant = -1;
+    if (id >= TMST_NATIVES) {
+        if (!c || c->costume < 1 || c->costume > 3) return;
+        *costume = (unsigned)c->costume - 1;
+#ifdef TMST_HAS_STAGE_ENGINE
+        *variant = CARD_COSTUME + (int)(c - addon_card);
+#endif
+        return;
+    }
+    int v = c && c->model >= 0 ? c->model : 2;
+    if (v < 5 && tekken3_ttt1_native_variant_file && tekken3_ttt1_native_variant_file(id, (unsigned)v)) *variant = v;
+}
 static void close_panels(void) {
     for (int s = 0; s < 2; s++) { panel[s].open = 0; panel[s].inject = 0; panel[s].card = 0; }
 }
@@ -393,13 +485,16 @@ static void take(unsigned slot, unsigned pad) {
     chosen[slot][q->id].variant = (signed char)r->variant;
     chosen[slot][q->id].costume = (unsigned char)r->costume;
     chosen[slot][q->id].card = -1;
+    chosen[slot][q->id].filled = 0;
     q->open = 0;
     q->press = r->button; q->inject = INJECT_POLLS; q->pad = (int)pad; q->progress = progress(slot);
     if (r->kind == TMST_ROW_EXTRA && r->card >= 0) {
+        int taken = take_card(slot, pad, q->id, r->card);
+        if (taken) chosen[slot][q->id].card = (signed char)r->card;
         /* The gallery presses its own button: none of ours (inject 0, the first poll nothing). */
-        if (take_card(slot, pad, q->id, r->card)) { chosen[slot][q->id].card = (signed char)r->card; q->press = 0; q->inject = 1; }
-        else tmst_log("skins: P%u's %s is the plain costume this time (no card taken)", slot + 1, label);
-    }
+        if (taken == 1) { q->press = 0; q->inject = 1; }
+        if (!taken) tmst_log("skins: P%u's %s is the plain costume this time (no card taken)", slot + 1, label);
+    } else if (psx_mod_read_word(SCREEN) == VS_SCREEN) (void)hold_card(slot, -1, -1);
     /* The Expanded's MOVESET card opens on the press (a native with other moves). */
     q->card = q->id < TMST_NATIVES && tekken3_native_moves_available && tekken3_native_moves_available(q->id);
     hold[pad] = B_ALL;
@@ -486,12 +581,25 @@ int tmst_skins_choice(unsigned slot, unsigned id, int *cat, int *number) {
  * for the human slot that took it, whatever key picked it. */
 /* VS too: a player picks both sides there (a second player, or VS Mode+'s player 1 for the
  * CPU, whose human flag VS Mode+ zeroes in the fight; the user's report, 2026-12-01). */
+/* A side that was human when its fight loaded stays the player's in that fight (issue #48): the
+ * Continue's countdown hands the loser's side to the CPU with the fight still on screen and sets
+ * the fighter up again, which undressed it (the Expanded's own draws had the same: its B190,
+ * src/tekken3_native_moves.c note_fight_human). Dropped on any other screen. */
+static unsigned char fight_human[2];
+static void note_fight_human(void) {
+    unsigned screen = psx_mod_read_word(SCREEN);
+    for (unsigned s = 0; s < 2; s++)
+        if (screen == LOADING) fight_human[s] = psx_mod_read_half(HUMANS + s * 2) != 0;
+        else if (screen != FIGHT) fight_human[s] = 0;
+}
 static int human(unsigned slot) {
-    return psx_mod_read_half(HUMANS + slot * 2) != 0 || mode() == PRACTICE || mode() == 1;
+    note_fight_human();
+    return psx_mod_read_half(HUMANS + slot * 2) != 0 || fight_human[slot] || mode() == PRACTICE || mode() == 1;
 }
 /* ---- the CPU's outfit outside Tournament Mode (the user's request,
- * 2026-11-29): in Arcade, Time Attack, Survival, Team Battle and Tekken
- * Ball, against one human, the CPU wears the human's number: P1 for a P1
+ * 2026-11-29): in Arcade, Time Attack, Survival and Tekken Ball (a Team
+ * Battle's CPU team draws its own, fill_draw: issue #43), against one
+ * human, the CPU wears the human's number: P1 for a P1
  * (T3 P1, TTT P1 and TTT P3: the punch costume's), P2 for a P2 (T3 P2,
  * TTT P2, TTT P4), P3 for a P3 (its third once unlocked, else P1), for an
  * EXTRA P1 or one of the CPU's skins at random (a fight's draw), on its PS1
@@ -501,8 +609,31 @@ static int human(unsigned slot) {
  * TEKKEN 3 the Expanded's (the costume's model). Written on each fight's
  * loading screen (0x800ADD98 + 2 * player, where the loading screen and the
  * actor read it). Tournament Mode dresses its own opponents. */
-static struct { int valid; unsigned slot, id, costume; int variant, skin, ps1; } cpu_dress;
+static struct { int valid; unsigned slot, id, costume; int variant, skin, ps1, card; } cpu_dress = {.card = -1};
 static unsigned fight_draw;            /* drawn at each fight's loading screen: the CPU's EXTRA */
+/* A Continue is the same fight again: the CPU keeps the costume it wore (issue #48), whatever the
+ * player takes on the way back. Seen as the Expanded sees it (src/tekken3_native_moves.c
+ * tekken3_native_moves_tick): a human side handed to the CPU in the fight, then the loading
+ * screen, straight or through screen 1 and the selector; any other screen ends the match. */
+static int continuing, cpu_kept;
+/* Xiaoyu's and Jin's costume, settled at the fight's set-up (issue #49, school_set_up below). */
+enum { XIAOYU_ID = 7, JIN_ID = 9 };
+static int school_fighter(unsigned id) { return id == XIAOYU_ID || id == JIN_ID; }
+static int set_up_drawn;               /* the set-up made the fight's draw: its loading screen keeps it */
+static struct { int valid; unsigned slot, id, costume; int variant, ps1; } due;   /* the next fight's CPU */
+static unsigned last_screen;
+static void continue_tick(unsigned screen) {
+    static int was_human[2];
+    if (screen != FIGHT && screen != LOADING && screen != SELECT_SCREEN && screen != 1)
+        continuing = cpu_kept = was_human[0] = was_human[1] = 0;
+    if (screen != FIGHT) return;
+    cpu_kept = 0;
+    for (unsigned s = 0; s < 2; s++) {
+        int now = psx_mod_read_half(HUMANS + s * 2) != 0;
+        if (was_human[s] && !now) continuing = 1;
+        was_human[s] = now;
+    }
+}
 static unsigned match_draw;            /* drawn on the VS grid: a Team Battle's CPU members (RANDOM) */
 /* CPU COSTUME (src/tekken3_native_moves.c cpu_costume_setting): its row
  * once GAME OPTION has added it, before that the Expanded's file beside the
@@ -558,7 +689,15 @@ int tmst_skins_options_add(const char *name, const char *const *labels, unsigned
 }
 int tmst_skins_options_value(int row, int v) { return row >= 0 && row == random_row && v == CPU_RANDOM ? 1 : v; }
 int tmst_skins_cpu_random(void) {
-    return on && random_row >= 0 && tmst_game_options_value(random_row) == CPU_RANDOM && !getenv("TEKKEN3_CPU_COSTUME");
+    if (!on || getenv("TEKKEN3_CPU_COSTUME")) return 0;
+    if (random_row >= 0) return tmst_game_options_value(random_row) == CPU_RANDOM;
+    /* Local #11: the Expanded adds the row once the options screen opens; until then the choice
+     * kept in our file counts (read once), or a saved RANDOM did nothing after a restart. */
+    if (random_saved < 0) {
+        random_saved = random_file();
+        if (random_saved) tmst_log("skins: CPU COSTUME is RANDOM (kept from the last time)");
+    }
+    return random_saved;
 }
 /* Kept as the player leaves it (each frame on the options screen: a change written once). */
 static void random_keep(void) {
@@ -577,39 +716,60 @@ static unsigned row_costume(int cat, int number) {
     return 0;
 }
 /* CPU COSTUME = RANDOM: fighter id's costume drawn among all of its rows (its panel's: T3,
- * TTT, LEGACY, EXTRA; another add-on's cards left out), each the same chance, for `draw`.
- * *ps1: the PS1 model (a T3 row without a TTT1 model of its own, an EXTRA's skin). Worked out
+ * TTT, LEGACY, EXTRA; with `cards` another add-on's cards too, issue #44), each the same
+ * chance, for `draw`. *card: the card drawn, -1 none. *ps1: the PS1 model (a T3 row without a TTT1 model of its own, an EXTRA's skin). Worked out
  * once a fighter and draw (the rows read files). 1 drawn, 0 none (the Skin Selector off). */
-int tmst_skins_random_costume(unsigned id, unsigned draw, unsigned *costume, int *variant, int *skin, int *ps1) {
+static int random_costume(unsigned id, unsigned draw, int cards, unsigned *costume, int *variant, int *skin, int *ps1, int *card) {
     static unsigned last_id = 0xffffffffu, last_draw;
-    static int found, last_variant, last_skin, last_ps1;
+    static int found, last_variant, last_skin, last_ps1, last_card, last_cards;
     static unsigned last_costume;
     static char label[16];
     if (!on || id >= IDS) return 0;
-    if (id != last_id || draw != last_draw) {
+    if (id != last_id || draw != last_draw || cards != last_cards) {
         TmstSkinFacts f;
         TmstSkinRow rows[TMST_SKIN_ROWS_MAX];
         facts(id, &f);
         f.start_busy = 0;                                      /* the rows' keys do not matter here */
-        int n = tmst_skin_rows(&f, rows, TMST_SKIN_ROWS_MAX), i = tmst_skin_random_row(rows, n, draw);
-        last_id = id; last_draw = draw; found = i >= 0;
+        int n = tmst_skin_rows(&f, rows, TMST_SKIN_ROWS_MAX), i = tmst_skin_random_row(rows, n, cards, draw);
+        last_id = id; last_draw = draw; last_cards = cards; found = i >= 0;
         if (found) {
             const TmstSkinRow *r = &rows[i];
             last_costume = r->costume; last_variant = r->variant;
             last_skin = r->kind == TMST_ROW_EXTRA ? r->skin : -1;
-            last_ps1 = !f.guest && r->kind != TMST_ROW_LEGACY && (r->kind == TMST_ROW_EXTRA || r->variant < 0);
+            last_card = r->kind == TMST_ROW_EXTRA ? r->card : -1;
+            last_ps1 = last_card < 0 && !f.guest && r->kind != TMST_ROW_LEGACY && (r->kind == TMST_ROW_EXTRA || r->variant < 0);
+            if (last_card >= 0) card_dress(id, last_card, &last_costume, &last_variant);
+            if (f.guest) last_card = -1;                       /* its files are handed over: no card to take */
             tmst_skin_row_label(r, label, sizeof label);
-            tmst_log("skins: RANDOM draws %s for fighter %u (row %d of %d: costume %u, model %d, skin %d)", label, id, i + 1, n,
-                     last_costume, last_variant, last_skin);
+            tmst_log("skins: RANDOM draws %s for fighter %u (row %d of %d: costume %u, model %d, skin %d, card %d)", label, id, i + 1, n,
+                     last_costume, last_variant, last_skin, last_card);
         }
     }
     if (!found) return 0;
-    *costume = last_costume; *variant = last_variant; *skin = last_skin; *ps1 = last_ps1;
+    *costume = last_costume; *variant = last_variant; *skin = last_skin; *ps1 = last_ps1; *card = last_card;
     return 1;
 }
+/* The Free Tournament's (it dresses its opponent itself): no add-on's cards. */
+int tmst_skins_random_costume(unsigned id, unsigned draw, unsigned *costume, int *variant, int *skin, int *ps1) {
+    int card;
+    return random_costume(id, draw, 0, costume, variant, skin, ps1, &card);
+}
+static struct { unsigned id, draw; } refused = {0xffffffffu, 0};   /* a CPU's card the gallery would not take: not asked again */
+static unsigned random_draw_now;
 static void cpu_apply(void) {
     unsigned m = mode();
-    cpu_dress.valid = 0;
+    if (cpu_kept) {
+        unsigned s = cpu_dress.slot, id = psx_mod_read_half(FIGHTERS + s * 2);
+        /* Not a card when the player now has the same native: the add-on holds one pack a native. */
+        if (cpu_dress.valid && id == cpu_dress.id && !psx_mod_read_half(HUMANS + s * 2) &&
+            !(cpu_dress.card >= 0 && id < TMST_NATIVES && psx_mod_read_half(FIGHTERS + (s ^ 1) * 2) == id)) {
+            if (cpu_dress.card >= 0) grid10_picks = 1;         /* let go on the selector: taken again (cards_tick) */
+            if (psx_mod_read_half(COSTUMES + s * 2) != cpu_dress.costume) psx_mod_write_half(COSTUMES + s * 2, (uint16_t)cpu_dress.costume);
+            return;
+        }
+        cpu_kept = 0;
+    }
+    cpu_dress.valid = 0; cpu_dress.card = -1;
     if (tmst_tournament_grid_state() != -1 || (m != 0 && m != TEAM_BATTLE && m != 3 && m != 4 && m != TEKKEN_BALL)) return;
     int h0 = psx_mod_read_half(HUMANS) != 0, h1 = psx_mod_read_half(HUMANS + 2) != 0;
     if (h0 + h1 != 1) return;
@@ -617,12 +777,28 @@ static void cpu_apply(void) {
     unsigned hid = psx_mod_read_half(FIGHTERS + human * 2), cid = psx_mod_read_half(FIGHTERS + cpu * 2);
     if (tmst_skins_cpu_random()) {
         /* RANDOM: a fight's draw; a Team Battle member's for the match. Not the player's row. */
-        unsigned costume; int variant, skin, ps1;
+        unsigned costume; int variant, skin, ps1, card;
         unsigned draw = (m == TEAM_BATTLE ? match_draw : fight_draw) ^ cid * 40503u;
-        if (cid >= IDS || !tmst_skins_random_costume(cid, draw, &costume, &variant, &skin, &ps1)) return;
+        /* No card for the player's own native: the add-on holds one pack a native, and would put
+         * its model on the player's too. */
+        if (cid >= IDS || !random_costume(cid, draw, cid != hid || cid >= TMST_NATIVES, &costume, &variant, &skin, &ps1, &card)) return;
+        if (card >= 0 && !(refused.id == cid && refused.draw == draw)) { cpu_dress.card = card; grid10_picks = 1; }
+        random_draw_now = draw;
         cpu_dress.valid = 1; cpu_dress.slot = cpu; cpu_dress.id = cid; cpu_dress.costume = costume;
         cpu_dress.variant = variant; cpu_dress.skin = skin; cpu_dress.ps1 = ps1;
         if (psx_mod_read_half(COSTUMES + cpu * 2) != costume) psx_mod_write_half(COSTUMES + cpu * 2, (uint16_t)costume);
+        return;
+    }
+    if (m == TEAM_BATTLE) {
+        /* Issue #43: the member's own row, drawn for the match (fill_member), whoever the player
+         * sends in: following the player's row changed the clothes of a CPU fighter who stayed
+         * in. No row in CPU COSTUME's pool: the Expanded's draw, kept for the match too. */
+        if (cid >= IDS || !chosen[cpu][cid].kind) return;
+        cpu_dress.valid = 1; cpu_dress.slot = cpu; cpu_dress.id = cid; cpu_dress.costume = chosen[cpu][cid].costume;
+        cpu_dress.variant = chosen[cpu][cid].variant; cpu_dress.skin = -1;
+        cpu_dress.ps1 = cid < TMST_NATIVES && cpu_dress.variant < 0;
+        if (psx_mod_read_half(COSTUMES + cpu * 2) != cpu_dress.costume)
+            psx_mod_write_half(COSTUMES + cpu * 2, (uint16_t)cpu_dress.costume);
         return;
     }
     int cat, number;
@@ -679,60 +855,71 @@ static void cpu_apply(void) {
  * (src/tekken3_ttt1_roster.c team_tick: 0x800AFAE1 + 13 * player, bytes 0..7 the members,
  * ID * 4 + costume, 88 empty; +10 how many the player picked, +12 the size) and draws each
  * native's model (src/tekken3_native_moves.c random_draw). The Skin Selector on, each such
- * place draws once for the match among the Expanded's draw (one entry per TTT1 model it
- * would draw under CPU COSTUME = TTT, one under TEKKEN 3), the fighter's EXTRA skins and
- * its LEGACY costumes, each entry the same chance (tmst_skin_fill_pick); a skin or LEGACY
- * drawn becomes the place's row, as if taken on the panel (keep_costumes, model_hook,
- * slot_skin), the Expanded's draw clears it. The team's bytes are left alone (the Expanded
- * would redraw the team): the costume is written on each fight's loading screen. Panda
- * and Tiger (Kuma's kick, Eddy's third costume) keep the Expanded's draw. ---- */
-enum { TEAMS = MODE + 89, TEAM_STRIDE = 13, TEAM_PICKED = 10, TEAM_SIZE = 12, TEAM_EMPTY = 88, EDDY = 8, KUMA = 11 };
+ * place draws once for the match among all of its fighter's rows (T3, TTT, LEGACY, EXTRA, a
+ * guest's too), whatever CPU COSTUME says (the user's rule, 2026-12-19; tmst_skin_fill_row);
+ * the row drawn is the place's, as if taken on the panel (keep_costumes, slot_skin), its model
+ * handed over by model_hook (no button was pressed). The team's bytes are left alone (the
+ * Expanded would redraw the team): the costume is written on each fight's loading screen.
+ * The CPU's team against a human (issue #43, the user's rule, 2026-12-19): every member draws
+ * once for the match from CPU COSTUME's pool: TEKKEN TAG TOURNAMENT its TTT P1 or P2, TEKKEN 3
+ * its T3 rows (tmst_skin_cpu_row), RANDOM all of its rows, LEGACY and EXTRA too (cpu_apply's
+ * own draw, for the match as well). ---- */
+enum { TEAMS = MODE + 89, TEAM_STRIDE = 13, TEAM_PICKED = 10, TEAM_SIZE = 12, TEAM_EMPTY = 88 };
 static unsigned char fill_seen[2][8];
 static int fill_valid[2];
-static void fill_dress(unsigned p, unsigned id, unsigned costume) {
-    int skins[TMST_SKIN_EXTRAS_MAX]; uint16_t buttons[TMST_SKIN_EXTRAS_MAX];
-    int animal = (id == KUMA && costume == 1) || (id == EDDY && costume == 2);
-    int extras = !animal && id < TMST_NATIVES ? extras_of(id, skins, buttons, TMST_SKIN_EXTRAS_MAX) : 0;
-    int legacies = animal ? 0 : tmst_legacy_count(id), own = 1;
-    if (id < TMST_NATIVES && cpu_costume_ttt() && tekken3_ttt1_native_variant_file) {
-        static const unsigned variants[6] = {0, 1, 2, 3, 4, 7};   /* the Expanded's, the random cell's too */
-        int n = 0;
-        for (int i = 0; i < 6; i++) n += tekken3_ttt1_native_variant_file(id, variants[i]) != 0;
-        if (n) own = n;
-    }
-    int index, kind = tmst_skin_fill_pick(own, extras, legacies, (unsigned)rand() ^ frame * 2654435761u ^ id * 40503u, &index);
+static void fill_member(unsigned p, unsigned id, unsigned costume, int cpu) {
+    TmstSkinFacts f;
+    TmstSkinRow rows[TMST_SKIN_ROWS_MAX];
     memset(&chosen[p][id], 0, sizeof chosen[p][id]);
     chosen[p][id].skin = chosen[p][id].variant = chosen[p][id].card = -1;
-    if (kind == TMST_ROW_EXTRA) {
-        chosen[p][id].kind = TMST_ROW_EXTRA + 1; chosen[p][id].number = (unsigned char)(index + 1);
-        chosen[p][id].skin = (signed char)skins[index]; chosen[p][id].costume = (unsigned char)button_costume(buttons[index]);
-        tmst_log("skins: P%u's Random fill: fighter %u wears EXTRA %d (skin %d over costume %u; %d entries)", p + 1, id,
-                 index + 1, skins[index], chosen[p][id].costume, own + extras + legacies);
-    } else if (kind == TMST_ROW_LEGACY) {
-        chosen[p][id].kind = TMST_ROW_LEGACY + 1; chosen[p][id].number = (unsigned char)(index + 1);
-        chosen[p][id].variant = (signed char)tmst_legacy_variant(id, index + 1); chosen[p][id].costume = (unsigned char)costume;
-        tmst_log("skins: P%u's Random fill: fighter %u wears LEGACY %d (model %d; %d entries)", p + 1, id, index + 1,
-                 chosen[p][id].variant, own + extras + legacies);
-    } else
-        tmst_log("skins: P%u's Random fill: fighter %u keeps the Expanded's draw (%d of %d entries)", p + 1, id, own,
-                 own + extras + legacies);
+    facts(id, &f);
+    f.start_busy = 0;                                          /* the rows' keys do not matter here */
+    int n = tmst_skin_rows(&f, rows, TMST_SKIN_ROWS_MAX), ttt = cpu_costume_ttt();
+    unsigned draw = (unsigned)rand() ^ frame * 2654435761u ^ id * 40503u;
+    int i = cpu ? tmst_skin_cpu_row(rows, n, ttt, id, costume, draw) : tmst_skin_fill_row(rows, n, id, costume, draw);
+    const char *who = cpu ? "CPU team" : "Random fill", *from = !cpu ? "all of its rows" : ttt ? "CPU COSTUME TTT" : "CPU COSTUME TEKKEN 3";
+    if (i < 0) {
+        tmst_log("skins: P%u's %s: fighter %u keeps the Expanded's draw (%s)", p + 1, who, id, from);
+        return;
+    }
+    char label[16];
+    chosen[p][id].kind = (unsigned char)(rows[i].kind + 1); chosen[p][id].number = (unsigned char)rows[i].number;
+    chosen[p][id].variant = (signed char)rows[i].variant; chosen[p][id].costume = (unsigned char)rows[i].costume;
+    if (rows[i].kind == TMST_ROW_EXTRA) chosen[p][id].skin = (signed char)rows[i].skin;
+    if (rows[i].kind == TMST_ROW_EXTRA && rows[i].card >= 0) {            /* an add-on's card: cards_tick takes it */
+        unsigned c = rows[i].costume; int variant;
+        card_dress(id, rows[i].card, &c, &variant);
+        chosen[p][id].card = (signed char)rows[i].card; chosen[p][id].costume = (unsigned char)c;
+        chosen[p][id].variant = (signed char)variant;
+    }
+    chosen[p][id].filled = 1;
+    tmst_skin_row_label(&rows[i], label, sizeof label);
+    tmst_log("skins: P%u's %s: fighter %u wears %s (costume %u, model %d, skin %d, card %d; %s)", p + 1, who, id, label,
+             chosen[p][id].costume, chosen[p][id].variant, chosen[p][id].skin, chosen[p][id].card, from);
 }
-/* Each loading screen: a human's team whose members changed since (the Expanded's redraw
- * comes on the loading screen too) draws its filled places again. */
+/* Each loading screen: a team whose members changed since (the Expanded's redraw comes on the
+ * loading screen too) draws its filled places again, the CPU's all of them. */
 static void fill_draw(void) {
     if (mode() != TEAM_BATTLE || tmst_tournament_grid_state() != -1) return;
     for (unsigned p = 0; p < 2; p++) {
-        if (!psx_mod_read_half(HUMANS + p * 2)) continue;
+        int cpu = !psx_mod_read_half(HUMANS + p * 2);
+        if (cpu && (!psx_mod_read_half(HUMANS + (p ^ 1) * 2) || tmst_skins_cpu_random())) continue;
         uint32_t team = TEAMS + p * TEAM_STRIDE;
-        unsigned size = psx_mod_read_byte(team + TEAM_SIZE), picked = psx_mod_read_byte(team + TEAM_PICKED);
+        unsigned size = psx_mod_read_byte(team + TEAM_SIZE), picked = cpu ? 0 : psx_mod_read_byte(team + TEAM_PICKED);
         if (size < 1 || size > 8 || picked >= size) continue;     /* the player picked them all */
         unsigned char now[8];
         for (unsigned i = 0; i < 8; i++) now[i] = (unsigned char)psx_mod_read_byte(team + i);
         if (fill_valid[p] && !memcmp(now, fill_seen[p], sizeof now)) continue;
+        int again = fill_valid[p];
+        unsigned char before[8];
+        memcpy(before, fill_seen[p], sizeof before);
         memcpy(fill_seen[p], now, sizeof now);
         fill_valid[p] = 1;
-        for (unsigned i = picked; i < size; i++)
-            if (now[i] != TEAM_EMPTY && now[i] >> 2 < IDS) fill_dress(p, now[i] >> 2u, now[i] & 3u);
+        for (unsigned i = picked; i < size; i++) {
+            /* Xiaoyu and Jin keep their draw: the stage may be chosen by it already (issue #49). */
+            if (again && now[i] == before[i] && school_fighter(now[i] >> 2u)) continue;
+            if (now[i] != TEAM_EMPTY && now[i] >> 2 < IDS) fill_member(p, now[i] >> 2u, now[i] & 3u, cpu);
+        }
     }
 }
 
@@ -755,8 +942,63 @@ static void keep_costumes(void) {
     }
 }
 
+/* ---- the school (issue #49): the one arena that goes with a costume, Xiaoyu's and Jin's
+ * uniform. The Expanded chooses the arena at the fight's set-up (0x8004F3B0, its B167:
+ * src/tekken3_ttt1_roster.c uniform_arena), from the costume the fighter has there; ours were
+ * written on the loading screen, after it: the uniform on their own stage, another costume at
+ * the school. These two fighters' costume is settled at the set-up, and the loading screen
+ * keeps that draw; every other fighter's is drawn there as before. Their third costume's
+ * record names the school and its music, the others' records of theirs. The CPU's outfit is
+ * kept apart (due) until the loading screen: the last fight may still be on the screen. ---- */
+static void school_set_up(void) {
+    due.valid = 0;
+    if (!on || !psx_mod_game_started()) return;
+    unsigned screen = psx_mod_read_word(SCREEN);
+    if (continuing) {                            /* the same fight again: the costume it had */
+        unsigned s = cpu_dress.slot;
+        if (cpu_dress.valid && school_fighter(cpu_dress.id) && psx_mod_read_half(FIGHTERS + s * 2) == cpu_dress.id &&
+            !psx_mod_read_half(HUMANS + s * 2))
+            psx_mod_write_half(COSTUMES + s * 2, (uint16_t)cpu_dress.costume);
+    }
+    if (!school_fighter(psx_mod_read_half(FIGHTERS)) && !school_fighter(psx_mod_read_half(FIGHTERS + 2))) return;
+    if (!continuing && !(screen == LOADING && last_screen == LOADING)) {
+        fight_draw = (unsigned)rand() ^ frame * 2654435761u;
+        set_up_drawn = 1;
+    }
+    fill_draw();
+    for (unsigned s = 0; s < 2; s++) {
+        unsigned id = psx_mod_read_half(FIGHTERS + s * 2);
+        if (!school_fighter(id)) continue;
+        if (human(s)) {                          /* as keep_costumes; a filled place's LEGACY too */
+            if ((s == 1 && tmst_tournament_grid_state() != -1) || !chosen[s][id].kind ||
+                (chosen[s][id].kind == TMST_ROW_LEGACY + 1 && !chosen[s][id].filled)) continue;
+            psx_mod_write_half(COSTUMES + s * 2, chosen[s][id].costume);
+        } else if (!continuing) {
+            int picks = grid10_picks;
+            __typeof__(cpu_dress) worn_now = cpu_dress;
+            cpu_apply();
+            if (cpu_dress.valid && cpu_dress.slot == s && cpu_dress.id == id) {
+                due.valid = 1; due.slot = s; due.id = id; due.costume = cpu_dress.costume;
+                due.variant = cpu_dress.variant; due.ps1 = cpu_dress.ps1 || cpu_dress.skin >= 0;
+            }
+            cpu_dress = worn_now; grid10_picks = picks;
+        }
+        tmst_log("skins: P%u's fighter %u is set up in costume %u (the school's is 2)", s + 1, id,
+                 psx_mod_read_half(COSTUMES + s * 2) & 3u);
+    }
+}
+#if TMST_HAS_CPU_COSTUME_SET_UP
+extern void __real_tekken3_cpu_costume_fight_set_up(void);
+void __wrap_tekken3_cpu_costume_fight_set_up(void) {
+    __real_tekken3_cpu_costume_fight_set_up();
+    school_set_up();
+}
+#endif
+
 static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
     if (!on || slot > 1) return TMST_MODEL_PASS;
+    if (kind == TMST_MODEL_CPU_NATIVE && due.valid && slot == due.slot && id == due.id && (value & 3) == due.costume)
+        return due.ps1 ? -1 : due.variant >= 0 ? due.variant : TMST_MODEL_PASS;
     if (cpu_dress.valid && slot == cpu_dress.slot && id == cpu_dress.id) {
         if (kind == TMST_MODEL_CPU_GUEST)               /* a LEGACY: its own costume's files (5..7) */
             return cpu_dress.variant >= 5 ? cpu_dress.variant : (int)cpu_dress.costume;
@@ -770,6 +1012,10 @@ static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
     if (kind == TMST_MODEL_CPU_GUEST && id < IDS && human(slot) && chosen[slot][id].kind == TMST_ROW_LEGACY + 1 &&
         tmst_legacy_of_variant(id, (unsigned)chosen[slot][id].variant))
         return chosen[slot][id].variant;
+    /* The Random fill's guest in an add-on's card: the costume its files are handed over for. */
+    if (kind == TMST_MODEL_CPU_GUEST && id < IDS && human(slot) && chosen[slot][id].kind == TMST_ROW_EXTRA + 1 &&
+        chosen[slot][id].filled && chosen[slot][id].variant >= CARD_COSTUME)
+        return chosen[slot][id].variant;
     if (kind == TMST_MODEL_CPU_GUEST || id >= TMST_NATIVES || !human(slot)) return TMST_MODEL_PASS;
     unsigned k = chosen[slot][id].kind;
     /* A LEGACY: its own TTT1 variant (the Legacy Costume Pack's files), whatever the costume:
@@ -778,7 +1024,14 @@ static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
     if (k == TMST_ROW_LEGACY + 1)
         return kind == TMST_MODEL_NATIVE && tmst_legacy_of_variant(id, (unsigned)chosen[slot][id].variant)
                ? chosen[slot][id].variant : TMST_MODEL_PASS;
-    if (k == TMST_ROW_EXTRA + 1 && chosen[slot][id].card >= 0) return TMST_MODEL_PASS;   /* an add-on's card: its model */
+    if (k == TMST_ROW_EXTRA + 1 && chosen[slot][id].card >= 0)             /* an add-on's card: its model */
+        return kind == TMST_MODEL_NATIVE && chosen[slot][id].filled && chosen[slot][id].variant >= 0 ? chosen[slot][id].variant
+                                                                                                     : TMST_MODEL_PASS;
+    /* A plain costume of a fighter who had a card earlier (issue #44): its own model, not the pack's. */
+    if (kind == TMST_MODEL_NATIVE && (k == TMST_ROW_T3 + 1 || k == TMST_ROW_TTT + 1) && chosen[slot][id].variant >= 0 &&
+        was_carded[id]) return chosen[slot][id].variant;
+    /* The Random fill's row: no button told the Expanded its model (-1: the PS1 one). */
+    if (k && chosen[slot][id].filled) return kind == TMST_MODEL_NATIVE ? chosen[slot][id].variant : TMST_MODEL_PASS;
     /* L5: the random cell's row (no button gives its model): its model (keep_costumes keeps
      * its punch costume). */
     if (k == TMST_ROW_TTT + 1 && chosen[slot][id].variant == TMST_RANDOM_CELL)
@@ -802,6 +1055,30 @@ static int slot_skin(unsigned s, unsigned id) {
     if (human(s) && chosen[s][id].kind == TMST_ROW_EXTRA + 1) return chosen[s][id].skin;
     return -1;
 }
+/* The VS grid's picks and the cards drawn (the Random fill's, the CPU's under RANDOM, in every
+ * mode: issue #44): each fight's loading screen holds the cards of the two who fight (a Team
+ * Battle's members each their own); none left for the next mode. Not on the loading screen's
+ * first frames after the Arcade grid: the Expanded still has its gallery open there, and would
+ * take our closing it for a new selection, which lets go of both cards. */
+static void cards_tick(unsigned screen) {
+    if (screen == VS_SCREEN) grid10_picks = 1;
+    if (!grid10_picks) return;
+    if (screen == MENU || screen == SELECT_SCREEN) {
+        grid10_picks = 0;
+        (void)hold_card(0, -1, -1); (void)hold_card(1, -1, -1);
+    } else if (screen == LOADING && !(gpu_tekken3_selector_active && gpu_tekken3_selector_active())) {
+        for (unsigned s = 0; s < 2; s++) {
+            unsigned id = psx_mod_read_half(FIGHTERS + s * 2);
+            int mine = id < IDS && human(s) && !(s == 1 && tmst_tournament_grid_state() != -1) &&
+                       chosen[s][id].kind == TMST_ROW_EXTRA + 1 &&
+                       !(chosen[s][id].filled && id >= TMST_NATIVES);      /* the Random fill's guest: its files are handed over */
+            if (cpu_dress.valid && s == cpu_dress.slot && id == cpu_dress.id) {
+                if (hold_card(s, (int)id, cpu_dress.card)) continue;
+                refused.id = id; refused.draw = random_draw_now; cpu_dress.card = -1;                  /* not asked again */
+            } else if (!hold_card(s, (int)id, mine ? chosen[s][id].card : -1)) chosen[s][id].card = -1;
+        }
+    }
+}
 static void wear_tick(void) {
     static int told[2] = {-1, -1};
     for (unsigned s = 0; s < 2; s++) {
@@ -811,7 +1088,8 @@ static void wear_tick(void) {
         int n = skin >= 0 ? extras_of(id, skins, buttons, TMST_SKIN_EXTRAS_MAX) : 0;
         for (int i = 0; i < n; i++) if (skins[i] == skin && button_costume(buttons[i]) == costume) over = 1;
         worn[s] = over ? skin : -1;
-        carded[s] = id < IDS && human(s) && chosen[s][id].kind == TMST_ROW_EXTRA + 1 && chosen[s][id].card >= 0;
+        carded[s] = cpu_dress.valid && s == cpu_dress.slot && id == cpu_dress.id ? cpu_dress.card >= 0
+                  : id < IDS && human(s) && chosen[s][id].kind == TMST_ROW_EXTRA + 1 && chosen[s][id].card >= 0;
         if (worn[s] != told[s]) {
             told[s] = worn[s];
             if (worn[s] >= 0) tmst_log("skins: P%u (fighter %u) wears skin %d", s + 1, id, worn[s]);
@@ -1013,6 +1291,12 @@ typedef struct {
     int native;                      /* a Tekken 3 model of its own (Gon, Dr. B, an EXTRA's costume) */
     uint8_t *stance; size_t stance_size;   /* its own stance (.t3m: the game's clips, posed in the sandbox), F4c */
     TmstSkin *skin;                  /* an EXTRA's skin over it */
+    struct {                         /* what preview_load (the worker) reads, worked out here on a change of row */
+        int due, anna, told, hand[2], springs, t3_slot;
+        char model[600], tim[600], acc[600], pack[600], idle[600], mapping[700], rgba[700];
+        int16_t blocks[4][8]; unsigned mask;       /* a stance's springs, the game's */
+        TmstT3Pose first;                          /* a stance's first frame */
+    } load;
 } Preview;
 /* The Expanded's skin packs (T3_SKIN_*: gpu_gl_renderer.c s_skin_name, the
  * packages' folders under mods/). */
@@ -1020,7 +1304,7 @@ static const char *const skin_pack[7] = {"nina-white-satin", "xiaoyu-cherry-blos
                                          "eddy-monochrome", "julia-blue", "heihachi-tiger-coat"};
 static const char *const skin_file[7] = {"nina", "xiaoyu", "anna", "kuma", "eddy", "julia", "heihachi"};
 static Preview preview[2];
-static uint32_t picture[PIC_MAX_W * PIC_MAX_H], part[PIC_MAX_W * PIC_MAX_H];
+static uint32_t picture[PIC_MAX_W * PIC_MAX_H];
 static int picture_shown;
 
 static uint8_t *slurp(const char *path, size_t *size) {
@@ -1174,29 +1458,33 @@ static void stance_hands(unsigned id, const char *key, int *first, int *second) 
         }
     fclose(f);
 }
-/* The slot's preview of its row, loaded on a change of row; NULL without one. */
+/* The slot's preview of its row: on a change of row what to load is worked out here (the
+ * game's memory and the Expanded's lists are the main thread's), the worker loads it
+ * (preview_load). NULL for a row without a model. Only while the worker rests. */
 static Preview *preview_for(unsigned slot) {
     Preview *pv = &preview[slot];
-    char model[600] = "", tim[600] = "", idle[600] = "", pack[600], acc[600];
+    char model[600] = "", tim[600] = "", idle[600] = "";
     int native = 0;
     if (!row_files(&panel[slot], model, tim, idle, sizeof model, &native)) model[0] = 0;
     /* The key: the model and what paints it (two rows share a model file: King's T3 P1 and
      * his BLACK & RED card, his P3 both; the user's report, 2026-12-13). */
     char key[sizeof pv->key];
-    const TmstSkinRow *kr = &panel[slot].rows[panel[slot].index];
-    snprintf(key, sizeof key, "%s|%d|%d", model, kr->skin, kr->card);
-    if (!strcmp(pv->key, key)) return pv->model ? pv : NULL;
+    const TmstSkinRow *row = &panel[slot].rows[panel[slot].index];
+    snprintf(key, sizeof key, "%s|%d|%d", model, row->skin, row->card);
+    if (!strcmp(pv->key, key)) return pv->model || pv->load.due ? pv : NULL;
     tmst_model_free(pv->model); pv->model = NULL; pv->frames = 0; pv->bounce = 0; pv->native = native;
     tmst_skin_free(pv->skin); pv->skin = NULL;
     free(pv->stance); pv->stance = NULL; pv->stance_size = 0;
+    memset(&pv->load, 0, sizeof pv->load);
     snprintf(pv->key, sizeof pv->key, "%s", key);
     if (!model[0]) return NULL;
     /* <..>-TTT1-idle.poses -> <..>-TTT1-combat.jmv; <..>.3dm -> <..>.acc */
     size_t il = strlen(idle), ml = strlen(model);
-    snprintf(pack, sizeof pack, "%.*scombat.jmv", (int)(il > 10 ? il - 10 : 0), idle);
-    snprintf(acc, sizeof acc, "%.*s.acc", (int)(ml > 4 ? ml - 4 : 0), model);
-    size_t ms = 0, ts = 0, ps = 0, as = 0;
-    uint8_t *m = slurp(model, &ms), *t = slurp(tim, &ts), *p = NULL, *a = slurp(acc, &as);
+    snprintf(pv->load.model, sizeof pv->load.model, "%s", model);
+    snprintf(pv->load.tim, sizeof pv->load.tim, "%s", tim);
+    snprintf(pv->load.idle, sizeof pv->load.idle, "%s", idle);
+    snprintf(pv->load.pack, sizeof pv->load.pack, "%.*scombat.jmv", (int)(il > 10 ? il - 10 : 0), idle);
+    snprintf(pv->load.acc, sizeof pv->load.acc, "%.*s.acc", (int)(ml > 4 ? ml - 4 : 0), model);
     /* A Tekken 3 model: its own stance (<..>.t3m), posed by the game's routines;
      * without one (an older setup) the TTT1 idle as before. */
     if (native) {
@@ -1205,15 +1493,61 @@ static Preview *preview_for(unsigned slot) {
         sandbox.read = read_game;
         pv->stance = slurp(path, &pv->stance_size);
         int n = pv->stance ? tmst_t3_chain_frames(pv->stance, pv->stance_size) : 0;
-        if (n > 0 && tmst_t3_chain_pose(&sandbox, pv->stance, pv->stance_size, 0, &t3_pose)) { pv->frames = n; t3_last[slot] = t3_pose; }
-        else {
+        if (n > 0 && tmst_t3_chain_pose(&sandbox, pv->stance, pv->stance_size, 0, &t3_pose)) {
+            pv->frames = n; t3_last[slot] = pv->load.first = t3_pose;
+        } else {
             if (pv->stance) tmst_log("skins: P%u's stance %s not posed (%s at %08X)", slot + 1, path,
                                      sandbox.error ? sandbox.error : "not a clip", sandbox.error_pc);
             free(pv->stance); pv->stance = NULL; pv->stance_size = 0;
         }
     }
-    if (!pv->stance) pv->frames = idle_chain(pack, pv->poses, POSES_MAX);
-    if (!pv->stance && !pv->frames && (p = slurp(idle, &ps)) && ps >= TMST_POSE_CHANNELS * 2) {
+    const unsigned id = panel[slot].id;
+    stance_hands(id, is_guest(id) && tekken3_guest_key ? tekken3_guest_key(id) : NULL, &pv->load.hand[0], &pv->load.hand[1]);
+    if (row->kind == TMST_ROW_EXTRA && row->skin >= 0 && row->skin < 7) {
+        char dir[600];
+        snprintf(dir, sizeof dir, "%smods/%s", tmst_files_game_dir(), skin_pack[row->skin]);
+        snprintf(pv->load.mapping, sizeof pv->load.mapping, "%s/mapping.bin", dir);
+        snprintf(pv->load.rgba, sizeof pv->load.rgba, "%s/%s.rgba", dir, skin_file[row->skin]);
+        pv->load.anna = row->skin == 2;
+    }
+    /* An add-on's card of a native: its pack's atlas over the TTT1 model it describes
+     * (mods/skins/<package>: mapping.bin and <fighter>.rgba, the slot's own name), matched
+     * the way the renderer matches it in the fight. */
+    if (row->kind == TMST_ROW_EXTRA && row->card >= 0 && id < TMST_NATIVES) {
+        const Tekken3OutfitEntry *e = tekken3_outfits_entry((int)id, row->card);
+        const AddonCard *c = e ? card_info(id, e->name) : NULL;
+        if (c) {
+            char dir[600], atlas[24];
+            snprintf(atlas, sizeof atlas, "%s", native_name[id]);
+            for (char *ch = atlas; *ch; ch++) if (*ch >= 'A' && *ch <= 'Z') *ch = (char)(*ch - 'A' + 'a');
+            snprintf(dir, sizeof dir, "%smods/skins/%s", tmst_files_game_dir(), c->folder);
+            snprintf(pv->load.mapping, sizeof pv->load.mapping, "%s/mapping.bin", dir);
+            snprintf(pv->load.rgba, sizeof pv->load.rgba, "%s/%s.rgba", dir, atlas);
+            pv->load.anna = 0;
+        }
+    }
+    if (pv->stance) {
+        /* Its accessories' springs, the game's own (the table of the solver
+         * 0x80037CBC: model ID * 2 + costume; 0x80095F48 none). */
+        unsigned model_slot = id * 2 + (row->costume & 1);
+        pv->load.t3_slot = (int)model_slot;
+        for (unsigned i = 0; i < 4; i++) {
+            uint32_t p = psx_mod_read_word(0x8009623cu + model_slot * 24 + i * 4);
+            if (p == 0x80095f48u || p < 0x80010000u || p >= 0x80200000u) continue;
+            for (unsigned k = 0; k < 8; k++) pv->load.blocks[i][k] = (int16_t)psx_mod_read_half(p + k * 2);
+            pv->load.mask |= 1u << i;
+        }
+    }
+    pv->load.due = 1;
+    return pv;
+}
+/* The worker's half: the row's files read (an add-on's atlas is 13..21 MB, a combat pack 9),
+ * the model made. Nothing of the game's or the log's is touched here. */
+static void preview_load(Preview *pv) {
+    size_t ms = 0, ts = 0, ps = 0, as = 0;
+    uint8_t *m = slurp(pv->load.model, &ms), *t = slurp(pv->load.tim, &ts), *p = NULL, *a = slurp(pv->load.acc, &as);
+    if (!pv->stance) pv->frames = idle_chain(pv->load.pack, pv->poses, POSES_MAX);
+    if (!pv->stance && !pv->frames && (p = slurp(pv->load.idle, &ps)) && ps >= TMST_POSE_CHANNELS * 2) {
         pv->frames = (int)(ps / (TMST_POSE_CHANNELS * 2));
         if (pv->frames > POSES_MAX) pv->frames = POSES_MAX;
         for (int f = 0; f < pv->frames; f++)
@@ -1222,7 +1556,6 @@ static Preview *preview_for(unsigned slot) {
                 pv->poses[f][c] = (uint16_t)(p[at] | p[at + 1] << 8);
             }
     }
-    int springs = 0;
     if (m && t && pv->frames > 0) {
         /* A loop whose end still jumps back to its start (3 times its largest step) goes back and forth. */
         float step = 0;
@@ -1231,65 +1564,110 @@ static Preview *preview_for(unsigned slot) {
             if (d > step) step = d;
         }
         pv->bounce = !pv->stance && pv->frames > 2 && tmst_pose_distance(pv->poses[pv->frames - 1], pv->poses[0], sine) > 3 * step;
-        pv->model = tmst_model_load(m, ms, t, ts, native ? 48 : 0);
+        pv->model = tmst_model_load(m, ms, t, ts, pv->native ? 48 : 0);
         if (pv->model) {
-            int h0, h1;
-            const char *key = is_guest(panel[slot].id) && tekken3_guest_key ? tekken3_guest_key(panel[slot].id) : NULL;
-            stance_hands(panel[slot].id, key, &h0, &h1);
-            tmst_model_set_hands(pv->model, h0, h1);
-            springs = tmst_model_set_springs(pv->model, a, as);
-            const TmstSkinRow *row = &panel[slot].rows[panel[slot].index];
-            if (row->kind == TMST_ROW_EXTRA && row->skin >= 0 && row->skin < 7) {
-                char dir[600], mapping[700], rgba[700];
-                snprintf(dir, sizeof dir, "%smods/%s", tmst_files_game_dir(), skin_pack[row->skin]);
-                snprintf(mapping, sizeof mapping, "%s/mapping.bin", dir);
-                snprintf(rgba, sizeof rgba, "%s/%s.rgba", dir, skin_file[row->skin]);
-                pv->skin = tmst_skin_load(mapping, rgba, row->skin == 2);
+            tmst_model_set_hands(pv->model, pv->load.hand[0], pv->load.hand[1]);
+            pv->load.springs = tmst_model_set_springs(pv->model, a, as);
+            if (pv->load.rgba[0]) {
+                pv->skin = tmst_skin_load(pv->load.mapping, pv->load.rgba, pv->load.anna);
                 tmst_model_set_skin(pv->model, pv->skin);
-                if (!pv->skin) tmst_log("skins: P%u's preview: no skin pack at %s", slot + 1, dir);
-            }
-            /* An add-on's card of a native: its pack's atlas over the TTT1 model it describes
-             * (mods/skins/<package>: mapping.bin and <fighter>.rgba, the slot's own name), matched
-             * the way the renderer matches it in the fight. */
-            const unsigned rid = panel[slot].id;
-            if (row->kind == TMST_ROW_EXTRA && row->card >= 0 && rid < TMST_NATIVES) {
-                const Tekken3OutfitEntry *e = tekken3_outfits_entry((int)rid, row->card);
-                const AddonCard *c = e ? card_info(rid, e->name) : NULL;
-                if (c) {
-                    char dir[600], mapping[700], rgba[700], atlas[24];
-                    snprintf(atlas, sizeof atlas, "%s", native_name[rid]);
-                    for (char *ch = atlas; *ch; ch++) if (*ch >= 'A' && *ch <= 'Z') *ch = (char)(*ch - 'A' + 'a');
-                    snprintf(dir, sizeof dir, "%smods/skins/%s", tmst_files_game_dir(), c->folder);
-                    snprintf(mapping, sizeof mapping, "%s/mapping.bin", dir);
-                    snprintf(rgba, sizeof rgba, "%s/%s.rgba", dir, atlas);
-                    pv->skin = tmst_skin_load(mapping, rgba, 0);
-                    tmst_model_set_skin(pv->model, pv->skin);
-                    if (!pv->skin) tmst_log("skins: P%u's preview: no pack at %s", slot + 1, rgba);
-                }
             }
             if (pv->stance) {
-                /* Its accessories' springs, the game's own (the table of the solver
-                 * 0x80037CBC: model ID * 2 + costume; 0x80095F48 none). */
-                const TmstSkinRow *rw = &panel[slot].rows[panel[slot].index];
-                unsigned model_slot = panel[slot].id * 2 + (rw->costume & 1), mask = 0;
-                int16_t blocks[4][8];
-                memset(blocks, 0, sizeof blocks);
-                for (unsigned i = 0; i < 4; i++) {
-                    uint32_t p = psx_mod_read_word(0x8009623cu + model_slot * 24 + i * 4);
-                    if (p == 0x80095f48u || p < 0x80010000u || p >= 0x80200000u) continue;
-                    for (unsigned k = 0; k < 8; k++) blocks[i][k] = (int16_t)psx_mod_read_half(p + k * 2);
-                    mask |= 1u << i;
-                }
-                springs = tmst_model_set_t3_springs(pv->model, blocks, mask, (int)model_slot);
-                tmst_model_frame_t3(pv->model, &t3_pose, sine, PREVIEW_YAW_T3);
+                pv->load.springs = tmst_model_set_t3_springs(pv->model, pv->load.blocks, pv->load.mask, pv->load.t3_slot);
+                tmst_model_frame_t3(pv->model, &pv->load.first, sine, PREVIEW_YAW_T3);
             }
-            else tmst_model_frame(pv->model, pv->poses[0], native, sine, PREVIEW_YAW);
+            else tmst_model_frame(pv->model, pv->poses[0], pv->native, sine, PREVIEW_YAW);
         }
     }
-    tmst_log("skins: P%u's preview %s (%s, %d frames%s%s, %d springs)", slot + 1, pv->model ? "loaded" : "not there", model,
-             pv->frames, pv->stance ? ", its own Tekken 3 stance" : "", pv->bounce ? ", back and forth" : "", springs);
     free(m); free(t); free(p); free(a);
-    return pv->model ? pv : NULL;
+}
+
+/* ---- the worker: the previews loaded and drawn beside the game's frame, not in it (issue #45:
+ * 3..13 ms of each frame, and a frame or more lost on a change of row). One job at a time: the
+ * main thread gives it the open panels' frame and shows its pictures at the first VBlank after;
+ * while it runs, preview[] and work are the worker's. ---- */
+static struct {
+    struct {
+        int on, w, h, drawn; float aspect; unsigned id, frame;
+        TmstT3Pose pose;                         /* a stance's, posed on the main thread */
+    } slot[2];
+    uint32_t px[2][PIC_MAX_W * PIC_MAX_H];
+} work;
+static struct { int w, h; unsigned id; uint32_t px[PIC_MAX_W * PIC_MAX_H]; } image[2];   /* each panel's last one, w 0 none */
+enum { WORK_NONE, WORK_GIVEN, WORK_DONE };
+static int work_state;                           /* under work_lock */
+static SDL_mutex *work_lock;
+static SDL_cond *work_wake;
+static SDL_Thread *work_thread;
+static void work_run(void) {
+    for (unsigned s = 0; s < 2; s++) {
+        Preview *pv = &preview[s];
+        work.slot[s].drawn = 0;
+        if (!work.slot[s].on) continue;
+        if (pv->load.due) { preview_load(pv); pv->load.due = 0; pv->load.told = 0; }
+        if (!pv->model) continue;
+        int w = work.slot[s].w, h = work.slot[s].h;
+        if (pv->stance) tmst_model_render_t3(pv->model, &work.slot[s].pose, sine, work.px[s], w, h, work.slot[s].aspect, 2);
+        else {
+            unsigned n = (unsigned)pv->frames, i = work.slot[s].frame % n;
+            if (pv->bounce) { unsigned period = 2 * n - 2, at = work.slot[s].frame % period; i = at < n ? at : period - at; }
+            tmst_model_render(pv->model, pv->poses[i], pv->native, sine, work.px[s], w, h, work.slot[s].aspect, 2);
+        }
+        work.slot[s].drawn = 1;
+    }
+}
+static int work_main(void *unused) {
+    (void)unused;
+    SDL_LockMutex(work_lock);
+    for (;;) {
+        while (work_state != WORK_GIVEN) SDL_CondWait(work_wake, work_lock);
+        SDL_UnlockMutex(work_lock);
+        work_run();
+        SDL_LockMutex(work_lock);
+        work_state = WORK_DONE;
+    }
+    return 0;
+}
+static void work_give(void) {
+    static int tried;
+    if (!tried) {
+        tried = 1;
+        work_lock = SDL_CreateMutex(); work_wake = SDL_CreateCond();
+        if (work_lock && work_wake) work_thread = SDL_CreateThread(work_main, "tmst-skins", NULL);
+        if (!work_thread) tmst_log("skins: no thread for the previews: drawn in the game's frame");
+    }
+    if (!work_thread) { work_run(); work_state = WORK_DONE; return; }
+    SDL_LockMutex(work_lock);
+    work_state = WORK_GIVEN;
+    SDL_CondSignal(work_wake);
+    SDL_UnlockMutex(work_lock);
+}
+/* 1 when the worker rests, its pictures taken (a panel's closed or changed since: dropped). */
+static int work_rests(void) {
+    if (work_thread) SDL_LockMutex(work_lock);
+    int at = work_state;
+    if (at == WORK_DONE) work_state = WORK_NONE;
+    if (work_thread) SDL_UnlockMutex(work_lock);
+    if (at == WORK_GIVEN) return 0;
+    if (at == WORK_DONE) {
+        for (unsigned s = 0; s < 2; s++) {
+            Preview *pv = &preview[s];
+            if (!work.slot[s].on) continue;
+            if (!pv->load.told) {
+                pv->load.told = 1;
+                if (pv->model && pv->load.rgba[0] && !pv->skin)
+                    tmst_log("skins: P%u's preview: no skin pack at %s", s + 1, pv->load.rgba);
+                tmst_log("skins: P%u's preview %s (%s, %d frames%s%s, %d springs)", s + 1, pv->model ? "loaded" : "not there",
+                         pv->load.model, pv->frames, pv->stance ? ", its own Tekken 3 stance" : "",
+                         pv->bounce ? ", back and forth" : "", pv->load.springs);
+            }
+            image[s].w = 0;
+            if (!work.slot[s].drawn || !panel[s].open || panel[s].id != work.slot[s].id) continue;
+            image[s].w = work.slot[s].w; image[s].h = work.slot[s].h; image[s].id = work.slot[s].id;
+            memcpy(image[s].px, work.px[s], (size_t)image[s].w * (size_t)image[s].h * 4);
+        }
+    }
+    return 1;
 }
 /* A texel's width over its height on the screen: the game's 368 units (and
  * the 16:9 sides) across 4:3 (16:9), its 480 down. */
@@ -1306,15 +1684,21 @@ static void preview_tick(void) {
         for (unsigned i = 0; i < TMST_SINE_BYTES; i++) sine[i] = psx_mod_read_byte(0x8001e8c4u + i);
         sine_read = 1;
     }
-    Preview *pv[2] = {NULL, NULL};
-    for (unsigned s = 0; s < 2; s++) if (panel[s].open && panel[s].count > 0) pv[s] = preview_for(s);
-    if (!pv[0] && !pv[1]) {
+    static int has[2];                           /* the panel's row has a model (a row changed while the worker runs: later) */
+    int rests = work_rests();
+    for (unsigned s = 0; s < 2; s++) {
+        int open = panel[s].open && panel[s].count > 0;
+        if (!open || image[s].id != panel[s].id) image[s].w = 0;
+        if (!open) has[s] = 0;
+        else if (rests && !(has[s] = preview_for(s) != NULL)) image[s].w = 0;
+    }
+    if (!has[0] && !has[1]) {
         if (picture_shown) { tmst_overlay_hide_picture(); picture_shown = 0; }
         return;
     }
     int x0 = 100000, x1 = -100000, y0 = 100000, y1 = -100000;
     Box b[2];
-    for (unsigned s = 0; s < 2; s++) if (pv[s]) {
+    for (unsigned s = 0; s < 2; s++) if (has[s]) {
         b[s] = skin_box(s);
         int l = b[s].left + (b[s].w - b[s].img_w) / 2, t = b[s].top + SKIN_IMG_TOP;
         if (l < x0) x0 = l;
@@ -1330,19 +1714,35 @@ static void preview_tick(void) {
     if (tw < 1 || th < 1) return;
     memset(picture, 0, sizeof(uint32_t) * (size_t)tw * (size_t)th);
     float aspect = unit_aspect() * zy / zx;      /* a texel's width over its height on the screen */
-    for (unsigned s = 0; s < 2; s++) if (pv[s]) {
+    int images = 0;
+    for (unsigned s = 0; s < 2; s++) {
+        if (rests) work.slot[s].on = 0;
+        if (!has[s]) continue;
         int l = (int)((b[s].left + (b[s].w - b[s].img_w) / 2 - x0) * zx), t = (int)((b[s].top + SKIN_IMG_TOP - y0) * zy);
         int mw = (int)(b[s].img_w * zx), mh = (int)(b[s].img_h * zy);
         if (l + mw > tw) mw = tw - l;
         if (t + mh > th) mh = th - t;
         if (mw < 1 || mh < 1) continue;
-        unsigned n = (unsigned)pv[s]->frames, i = frame % n;
-        if (pv[s]->bounce) { unsigned period = 2 * n - 2, at = frame % period; i = at < n ? at : period - at; }
-        if (pv[s]->stance) {
-            if (tmst_t3_chain_pose(&sandbox, pv[s]->stance, pv[s]->stance_size, (int)i, &t3_pose)) t3_last[s] = t3_pose;
-            tmst_model_render_t3(pv[s]->model, &t3_last[s], sine, part, mw, mh, aspect, 2);
-        } else tmst_model_render(pv[s]->model, pv[s]->poses[i], pv[s]->native, sine, part, mw, mh, aspect, 2);
-        for (int y = 0; y < mh; y++) memcpy(picture + (size_t)(t + y) * tw + l, part + (size_t)y * mw, (size_t)mw * 4);
+        if (image[s].w) {                        /* of another size while the other panel opens or closes: stretched */
+            images++;
+            for (int y = 0; y < mh; y++) {
+                uint32_t *to = picture + (size_t)(t + y) * tw + l;
+                const uint32_t *from = image[s].px + (size_t)(y * image[s].h / mh) * image[s].w;
+                if (image[s].w == mw) memcpy(to, from, (size_t)mw * 4);
+                else for (int x = 0; x < mw; x++) to[x] = from[x * image[s].w / mw];
+            }
+        }
+        if (!rests) continue;
+        if (preview[s].stance && !preview[s].load.due &&
+            tmst_t3_chain_pose(&sandbox, preview[s].stance, preview[s].stance_size, (int)(frame % (unsigned)preview[s].frames), &t3_pose))
+            t3_last[s] = t3_pose;
+        work.slot[s].on = 1; work.slot[s].w = mw; work.slot[s].h = mh; work.slot[s].aspect = aspect;
+        work.slot[s].id = panel[s].id; work.slot[s].frame = frame; work.slot[s].pose = t3_last[s];
+    }
+    if (rests) work_give();
+    if (!images) {                               /* just opened: the first one is being drawn */
+        if (picture_shown) { tmst_overlay_hide_picture(); picture_shown = 0; }
+        return;
     }
     picture_shown = tmst_overlay_show_scaled(picture, tw, th, x0, y0, W, H, TMST_OVERLAY_BORROW | TMST_OVERLAY_ROOM_FOR_HD);
 }
@@ -1354,14 +1754,23 @@ static void tick(void) {
     tmst_overlay_vblank();
     if (!psx_mod_game_started()) return;
     unsigned screen = psx_mod_read_word(SCREEN);
-    if (screen == MENU) { memset(chosen, 0, sizeof chosen); close_panels(); cpu_dress.valid = 0; }   /* a new session */
-    if (screen == MENU || screen == VS_SCREEN) fill_valid[0] = fill_valid[1] = 0;   /* a new team: a new draw */
-    static unsigned last_screen;
-    if (screen == LOADING && last_screen != LOADING) fight_draw = (unsigned)rand() ^ frame * 2654435761u;
-    if (screen == VS_SCREEN) match_draw = (unsigned)rand() ^ frame * 2246822519u;
+    note_fight_human();
+    if (screen == MENU) { memset(chosen, 0, sizeof chosen); close_panels(); cpu_dress.valid = due.valid = set_up_drawn = 0; }   /* a new session */
+    if (screen == MENU || (screen == VS_SCREEN && !set_up_drawn)) fill_valid[0] = fill_valid[1] = 0;   /* a new team: a new draw */
+    continue_tick(screen);
+    if (screen == LOADING && last_screen != LOADING) {
+        cpu_kept = continuing && cpu_dress.valid;
+        if (!continuing && !set_up_drawn) fight_draw = (unsigned)rand() ^ frame * 2654435761u;
+        else if (cpu_kept)
+            tmst_log("skins: a Continue: the CPU (fighter %u) keeps its costume (costume %u, model %d, skin %d, card %d)", cpu_dress.id,
+                     cpu_dress.costume, cpu_dress.variant, cpu_dress.skin, cpu_dress.card);
+        continuing = set_up_drawn = 0;
+    }
+    if (screen == VS_SCREEN && !set_up_drawn) match_draw = (unsigned)rand() ^ frame * 2246822519u;
     last_screen = screen;
     if (screen == LOADING) { fill_draw(); cpu_apply(); keep_costumes(); }
     random_keep();
+    cards_tick(screen);
     wear_tick();
     preview_tick();
     int open = panel[0].open || panel[1].open;

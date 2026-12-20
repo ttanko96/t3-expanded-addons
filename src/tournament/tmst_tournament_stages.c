@@ -68,6 +68,13 @@ const char *tmst_t2_stage_music(int stage, int arcade) {
     if (stage < 0 || stage >= 23) return NULL;
     return arcade ? t2_arcade[stage] : t2_music[stage];
 }
+/* Tekken 2's fighter records (Europe RAM 0x800A39E4: byte 6 the stage, byte 7
+ * the music): Alex alone has another stage's piece, Kuma's Hills with Roger's
+ * beach music (issue #40). */
+const char *tmst_t2_fighter_music(const char *key, int stage, int arcade) {
+    enum { HILLS = 14, BEACH = 17 };
+    return tmst_t2_stage_music(key && stage == HILLS && !strcmp(key, "alex") ? BEACH : stage, arcade);
+}
 
 /* Tekken 1's stages (the user's, 2026-11-20): Venezia the Tekken 1 disc's
  * (t1-music), the rest the Tekken 1 themes the Tekken 2 disc plays again
@@ -87,7 +94,10 @@ const char *tmst_tourney_music(int t, const char *key, int kind, int stage, int 
     *cat = NULL;
     if (kind == TMST_TSTAGE_T2 && (t == TMST_TOURNEY_T1 || t == TMST_TOURNEY_T2) && stage >= 0 && stage < 23) {
         *cat = arcade ? "t2-arcade" : "t2-console";
-        return tmst_t2_stage_music(stage, arcade);
+        /* Tekken 1's final boss: Tekken 2's sub-boss piece, Quit Interim Report (Arcade:
+         * Middle Class), on his Pagoda (issue #42). */
+        if (t == TMST_TOURNEY_T1 && key && !strcmp(key, "heihachi")) return "t2-music-10.bgm";
+        return tmst_t2_fighter_music(key, stage, arcade);
     }
     if (kind == TMST_TSTAGE_TTT && t == TMST_TOURNEY_TTT && stage >= 0 && stage < 15 && ttt_music[stage]) {
         *cat = arcade ? "ttt-arcade" : "ttt-console";

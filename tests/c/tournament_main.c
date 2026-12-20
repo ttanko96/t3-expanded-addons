@@ -7,13 +7,17 @@
  *   stage <t> <school> <key...>         prints "<key> <kind> <stage> <cat>/<music>" per key
  *   option-stage <school> <key...>     STAGES = TEKKEN 2 and TEKKEN 1, per key:
  *                                       "<key> <kind> <stage> <random-t2> <kind1> <stage1> <random-t1>"
+ *   t2-music <stage> <key|->...        a Tekken 2 stage's piece as the key brought it ("-": the STAGE line),
+ *                                       per key: "<key> <console> <arcade>"
  *   cine <key|-> <own.jmv> [<stem>=<file>...]
  *                                       "entry <key|->", then the boss intro's .cine (player 7/1, boss 33/1, its start 2)
  *   sounds <key|-> <own.jmv> [<stem>=<file>...]
  *                                       "entry <key|->", then "<frame> <stem|-> <index>" per sound
  *   story <file> <width>                "title|<header>", then "|<line>" per line, cut at <width> characters
  *   costume native <key> <who> <models> <third> | costume guest <key> <have>
- *                                       "<variant> <costume>" (key 0 square .. 4 R1; models: a mask of the variants) */
+ *                                       "<variant> <costume>" (key 0 square .. 4 R1; models: a mask of the variants)
+ *   boss-costume <t> <key...>           "<key> <cat> <number>" per key, "<key> -" none
+ *   intro-path <who> <variant> <costume> <ps1> <path...>   the file handed over per path, "-" as it is */
 #include "tmst_bracket.h"
 #include "tmst_tournament_pools.h"
 #include "tmst_tournament_progress.h"
@@ -135,6 +139,14 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
+    if (argc >= 4 && !strcmp(argv[1], "t2-music")) {
+        for (int i = 3; i < argc; i++) {
+            const char *key = strcmp(argv[i], "-") ? argv[i] : NULL;
+            printf("%s %s %s\n", argv[i], tmst_t2_fighter_music(key, atoi(argv[2]), 0),
+                   tmst_t2_fighter_music(key, atoi(argv[2]), 1));
+        }
+        return 0;
+    }
     if (argc >= 4 && !strcmp(argv[1], "option-stage")) {
         for (int i = 3; i < argc; i++) {
             int school = atoi(argv[2]), stage, t2, stage1, t1;
@@ -157,6 +169,22 @@ int main(int argc, char **argv) {
         } else c = tmst_costume_guest_cat(atoi(argv[3]), atoi(argv[4]), (unsigned)strtoul(argv[5], NULL, 0),
                                           atoi(argv[6]), (unsigned)atoi(argv[7]));
         printf("%d %u %d %d\n", c.variant, c.costume, c.ps1, c.extra);
+        return 0;
+    }
+    if (argc >= 7 && !strcmp(argv[1], "intro-path")) {
+        TmstCostume c = {atoi(argv[3]), (unsigned)atoi(argv[4]), atoi(argv[5]), -1};
+        for (int i = 6; i < argc; i++) {
+            char out[256];
+            puts(tmst_costume_intro_path(argv[i], argv[2], c, out, sizeof out) ? out : "-");
+        }
+        return 0;
+    }
+    if (argc >= 4 && !strcmp(argv[1], "boss-costume")) {
+        for (int i = 3; i < argc; i++) {
+            int cat, number;
+            if (tmst_costume_boss(atoi(argv[2]), argv[i], &cat, &number)) printf("%s %d %d\n", argv[i], cat, number);
+            else printf("%s -\n", argv[i]);
+        }
         return 0;
     }
     if (argc >= 5 && !strcmp(argv[1], "costume")) {
