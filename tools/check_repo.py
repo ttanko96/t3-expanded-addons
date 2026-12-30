@@ -24,8 +24,11 @@ FORBIDDEN_SUFFIXES = {'.bin', '.cue', '.chd', '.iso', '.img', '.mdf', '.exe', '.
 MAX_BYTES = 512 * 1024
 # paths (relative, posix) a reviewer has cleared: the Remake's generator,
 # the old fork's tools/t2_arcade_stage.py ported (source, its 23 stages'
-# recipes' code, no game data; 2026-11-07)
-ALLOWED_BIG = {'tools/t2_remake_stage.py'}
+# recipes' code, no game data; 2026-11-07); the BONUS stages' own pictures,
+# mixed with the player's tekken3.zip's key (checked apart: bonus_pictures())
+BONUS = 'data/bonus-stages'
+ALLOWED_BIG = {'tools/t2_remake_stage.py', *(f'{BONUS}/{p.name}' for p in (ADDON / BONUS).glob('*.t3p'))}
+BONUS_TOTAL = 24 * 1024 * 1024
 PATCHES = 'tools/data/t2-remake-patches'    # the Remake's picture patches: checked apart
 PAINT_PACK = 'tools/data/legacy-paint.t2l'  # the Legacy costumes' paint pack (the user's paint, mixed with the T2 disc's key)
 DATA_KINDS = {'.json', '.txt', '.ttf'}      # what else tools/data may hold
@@ -61,6 +64,16 @@ def paint_pack(path: Path) -> list[str]:
     if b'IHDR' in data or b'\x89PNG' in data: return [f'{PAINT_PACK}: a picture shows in it (not mixed?)']
     if path.stat().st_size > MAX_BYTES: return [f'{PAINT_PACK}: {path.stat().st_size} bytes (limit {MAX_BYTES})']
     return []
+
+
+def bonus_pictures(paths: list[Path]) -> list[str]:
+    """The BONUS stages' pictures: packed ones only, none plain, and not too many."""
+    sys.path.insert(0, str(ADDON / 'tools'))
+    import bonus_pictures as pictures
+    errors = [f'{BONUS}/{e}' for e in pictures.check(paths)]
+    total = sum(p.stat().st_size for p in paths)
+    if total > BONUS_TOTAL: errors.append(f'{BONUS}: {total} bytes (limit {BONUS_TOTAL})')
+    return errors
 
 
 def main() -> int:
@@ -111,7 +124,7 @@ def main() -> int:
     if listed != found:
         errors.append(f'addon.cmake TMST_PACKAGES {sorted(listed)} != mods/ {sorted(found)}')
 
-    patches = []
+    patches, bonus = [], []
     for path in tracked_files():
         rel = path.relative_to(ADDON).as_posix()
         if rel.startswith(('dev/build/', '.git/')): continue
@@ -119,6 +132,9 @@ def main() -> int:
         if rel.startswith(PATCHES + '/'):
             if path.suffix != '.t2p': errors.append(f'{rel}: not a picture patch')
             else: patches.append(path)
+            continue
+        if rel.startswith(BONUS + '/'):
+            bonus.append(path)
             continue
         if rel == PAINT_PACK:
             errors += paint_pack(path)
@@ -129,6 +145,7 @@ def main() -> int:
         if path.is_file() and path.stat().st_size > MAX_BYTES and rel not in ALLOWED_BIG:
             errors.append(f'{rel}: {path.stat().st_size} bytes (limit {MAX_BYTES}; game data?)')
 
+    errors += bonus_pictures(bonus)
     if patches:
         sys.path.insert(0, str(ADDON / 'tools'))
         try:

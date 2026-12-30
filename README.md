@@ -1,6 +1,6 @@
 # TMST for Tekken 3 Expanded
 
-TMST adds Tournament Mode, classic stages, a costume selector and other optional mods to **[Tekken 3 Expanded](https://github.com/omarma/tekken3-expanded)**. You can enable each mod separately in the launcher's **Mods → TMST** group. Game files are not included!
+TMST adds Tournament Mode, Challenge Mode, classic stages, a costume selector and other optional mods to **[Tekken 3 Expanded](https://github.com/omarma/tekken3-expanded)**. You can enable each mod separately in the launcher's **Mods → TMST** group. Game files are not included!
 
 [Download TMST](https://github.com/ttanko96/t3-expanded-addons/releases/latest) · [Install with ExpandedHub](https://github.com/ttanko96/ExpandedHub/releases/latest) · [Release notes](docs/releases)
 
@@ -8,7 +8,7 @@ TMST adds Tournament Mode, classic stages, a costume selector and other optional
 
 ## Tekken 1 and Tekken 2 stages
 
-TMST imports all 11 Tekken 1 stages and all 23 Tekken 2 stages from your disc images. Enable **Arcade Stages** and the **Stages** option in the corresponding TMST content pack. In VS or Practice, enable **Stage Select**, choose **TEKKEN 1** or **TEKKEN 2** on the **STAGE** line, then press Down to pick a stage.
+TMST imports all 11 Tekken 1 stages and all 23 Tekken 2 stages from your disc images. Enable **Arcade Stages**, then **Tekken 1 Stages** and **Tekken 2 Content** under **TMST** (**Stages** in its settings is on by default). In VS or Practice, enable **Stage Select**, choose **TEKKEN 1** or **TEKKEN 2** on the **STAGE** line, then press Down to pick a stage.
 
 The Tekken 1 stages use their original floors and layered backgrounds. For Tekken 2, **Game Option → Tekken 2 Stages** offers three versions.
 
@@ -30,9 +30,17 @@ The first tournament uses the Tekken 1 roster. Winning unlocks the Tekken 2 tour
 
 Each tournament has its own final. In Tekken 2 you face Kazuya and then Devil. In Tekken 3 you face Ogre and True Ogre in consecutive rounds, carrying your remaining health into the second round. Free Tournament draws its boss at random.
 
+### Challenge Mode
+
+**Challenge Mode** adds 160 fights with goals of their own: 40 Missions, 40 Modifiers that change the rules, 40 Gauntlets against several opponents in a row and 40 Legacy Duels from the story of the series. Each has a time to beat for a bronze, silver or gold medal, and your results are saved. A challenge whose fighters are not in your installation stays locked.
+
+Medals are worth points, which unlock four new stages for VS and Practice: Marshall’s Dojo, Mountain Training Grounds, Colosseum Ruins and Takkle Town’s. Enable **Stage Select** and choose **BONUS** on the **GAME** line. The four stages require **Arcade Stages** and the `tekken3.zip` used by Expanded’s setup.
+
 ### VS Mode+
 
 **VS Mode Plus** adds **Player vs CPU** and **CPU vs CPU** to the regular two-player VS mode. With one controller you can choose both fighters, set their handicaps and select the stage. CPU opponents use the difficulty set under **Game Option → Difficulty Level**.
+
+In these two modes, press **Start** on the character select for a random match. Fighters not chosen yet are drawn together with their costumes and movesets, the stage is random too, and the fight starts right away. Choose your own fighter first to randomize only the opponent. With the **Skin Selector** on, every costume of a fighter can come up, including the extra and legacy ones.
 
 ## Skin Selector and Legacy Costume Pack
 
@@ -40,7 +48,7 @@ Press a face button on the character select screen to open the fighter’s **Cos
 
 ### Legacy Costume Pack
 
-The pack adds 19 outfits to the Skin Selector. Enable **Legacy Costume Pack** under **TMST / Skin Selector**. It uses Expanded’s TTT1 character models. King’s three outfits, Nina’s dress and the Yoshimitsu, Armor King, Anna, Kazuya, Devil and Wang outfits also require your Tekken 2 disc. The dragon on Wang’s back comes from your Tekken 1 disc; without it, he keeps his Tekken Tag dragon.
+The pack adds 19 outfits to the Skin Selector. It is on by default in the settings of **Skin Selector**, under **TMST**. It uses Expanded’s TTT1 character models. King’s three outfits, Nina’s dress and the Yoshimitsu, Armor King, Anna, Kazuya, Devil and Wang outfits also require your Tekken 2 disc. The dragon on Wang’s back comes from your Tekken 1 disc; without it, he keeps his Tekken Tag dragon.
 
 | Fighter | Legacy 1 | Legacy 2 | Legacy 3 |
 | --- | --- | --- | --- |
@@ -67,7 +75,7 @@ The pack adds 19 outfits to the Skin Selector. Enable **Legacy Costume Pack** un
 
 ## Installation
 
-TMST installs into an existing copy of **[Tekken 3 Expanded](https://github.com/omarma/tekken3-expanded)**. Run Expanded’s own setup first and check that the game starts, then close it before installing the add-on. Allow about **1 GB** of free space for the music and other files that TMST prepares on your computer.
+TMST installs into an existing copy of **[Tekken 3 Expanded](https://github.com/omarma/tekken3-expanded)**. Run Expanded’s own setup first and check that the game starts, then close it before installing the add-on. Allow about **2 GB** of free space for the music and other files that TMST prepares on your computer.
 
 Your **Tekken 1** and **Tekken 2** disc images are optional. If you have them, setup can import the stages and music from each game. The Tekken 2 disc also supplies material for the Legacy Costume Pack, and the Tekken 1 disc supplies the dragon on Wang’s Legacy outfit. You can add either disc later by running setup again.
 

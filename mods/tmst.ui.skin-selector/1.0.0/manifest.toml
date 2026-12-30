@@ -3,7 +3,7 @@ id = "tmst.ui.skin-selector"
 version = "1.0.0"
 name = "Skin Selector"
 author = "TMST"
-description = "On the character selects cross, square, triangle or circle opens a COSTUME panel of the fighter's outfits (T3 P1..P3 on the Tekken 3 model, TTT P1..P5 on the Tekken Tag model, a guest's costumes), turned with the d-pad, taken with cross, circle back to the grid; the buttons no longer pick a costume by themselves. The outfit gallery on L1 does not open (its skins are the EXTRA rows). Under it, in the TMST / Skin Selector group: the Legacy Costume Pack. Restart after toggling this package."
+description = "A costume panel on the character select, with the Legacy Costume Pack."
 license = "PolyForm-Noncommercial-1.0.0"
 resolver = "declarative"
 save_compatibility = "shared"
@@ -12,10 +12,14 @@ save_compatibility = "shared"
 game_id = "SLUS-00402"
 exe_sha256 = "fbda8b68e5799dbef4af39a161783bc670c15b0aa0e87dce65e210717da19b8c"
 
+# The parts are settings of the feature (the Mods tab shows them beside the
+# list once it is chosen), on until switched off; off, their plugins do not run.
+# The launcher shows 511 characters of a description and does not wrap a
+# setting's: broken by hand.
 [[feature]]
 id = "skin-selector"
 name = "Skin Selector"
-description = "Cross, square, triangle or circle opens the COSTUME panel on the character selects: left / right (or up / down) choose an outfit, cross takes it, circle goes back. T3 rows wear the fighter's Tekken 3 model, TTT rows its Tekken Tag model (with the TTT1 characters imported), then the LEGACY and EXTRA rows (the Expanded's skins and the skin packs switched on). L1's outfit gallery stays closed. Restart after toggling this package."
+description = "Press a face button on the character select to open the fighter's COSTUME panel. It replaces the outfit gallery on L1.\n\n- T3: the Tekken 3 outfits\n- TTT: the Tekken Tag outfits (needs TTT1 Characters)\n- LEGACY: the Legacy Costume Pack, switched below\n- EXTRA: skins of the packs you have switched on\n\nControls: D-pad chooses, CROSS takes, CIRCLE goes back."
 group = "TMST"
 default_enabled = false
 
@@ -23,18 +27,17 @@ default_enabled = false
 feature = "skin-selector"
 id = "tmst.ui.skin-selector"
 
-[[feature]]
+[[option]]
+feature = "skin-selector"
 id = "legacy-costumes"
-name = "Legacy Costume Pack"
-description = "Costumes of the older Tekken games made again on the fighters' Tekken Tag models, by Setup TMST.cmd from your Tekken Tag import (and your Tekken 2 disc, for what it takes from it): LEGACY 1, LEGACY 2 ... rows on the COSTUME panel, before the EXTRA rows, worn on the fighter's Tekken Tag model; the opponents wear one of theirs, or T3 P1. Needs the Skin Selector. Restart after changing."
-group = "TMST / Skin Selector"
-default_enabled = false
+label = "Legacy Costume Pack"
+group = "Costume packs"
+description = "19 outfits from the older Tekken games, remade on the Tekken Tag\nmodels, for Heihachi, King, Law, Nina, Kazuya and nine others.\n\n- The LEGACY rows of the COSTUME panel; opponents wear them too\n\nNeeds: TTT1 Characters; some outfits also your Tekken 2 disc."
+type = "boolean"
+default = "true"
 
 [[plugin]]
-feature = "legacy-costumes"
+feature = "skin-selector"
 id = "tmst.costumes.legacy"
-
-[[constraint]]
-feature = "legacy-costumes"
-kind = "requires_feature"
-requires_feature = "skin-selector"
+when_option = "legacy-costumes"
+when_value = "true"

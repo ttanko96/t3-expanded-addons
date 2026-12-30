@@ -32,8 +32,9 @@ TmstModel *tmst_model_load(const uint8_t *model, size_t model_size, const uint8_
                            size_t tim_start);
 void tmst_model_free(TmstModel *m);
 /* The hands' poses, 0 open .. 3 fist (3 by default), and the accessory bones'
- * springs (the costume's .acc: 'ACC1', 4 bones 18..21; returns the bones that
- * swing), before tmst_model_frame. */
+ * springs (the costume's .acc: 'ACC1', 4 bones 18..21, or 6 with 22 and 23,
+ * rows 25 and 26 on their own bone, and the bones those hang from; returns the
+ * bones that swing), before tmst_model_frame. */
 void tmst_model_set_hands(TmstModel *m, int first, int second);
 int tmst_model_set_springs(TmstModel *m, const uint8_t *acc, size_t size);
 /* An Expanded skin pack (F5: an EXTRA row): its mapping.bin and its atlas

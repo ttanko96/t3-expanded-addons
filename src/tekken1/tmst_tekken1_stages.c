@@ -1,4 +1,4 @@
-/* tmst.tekken1.stages: Tekken 1 Content's Stages, the drawing of Tekken 1's
+/* tmst.tekken1.stages: Tekken 1 Stages, the drawing of Tekken 1's
  * background (its sky and layers) and its effects, over the floor the
  * Expanded's stage engine draws from the same pack.
  *
@@ -46,7 +46,7 @@
  *     2 x 1 (the faster) white TILEs, in front of the fighters (rank 10);
  *   3 Stadium's big screen: the fight's picture, as Tekken 1 draws it there
  *     (0x8005D094): the last frame under the gauges drawn small into VRAM
- *     576,0 (the arena's own pictures, which the engine never draws, as the
+ *     512,0 (the arena's own pictures, which the engine never draws, as the
  *     mirror's), at the end of rank 9 (after the fighters), the screen's
  *     cells taking it from there; 256 x 112 there, Tekken 1's 48 x 21 five
  *     times and a third as sharp, in one texture page.
@@ -64,7 +64,14 @@
  * large, much nearer at one side or behind the camera; out to FLOOR_FAR
  * tiles, the rest to the horizon the tiles' mean colour. At rank 1021,
  * where the engine's floor is: over the sky and the layers, under the
- * fighters' shadows. */
+ * fighters' shadows.
+ *
+ * True Ogre's fight (local 21; since the Expanded 1.7.0, as TTT's stages at
+ * night): the layers under NIGHT_SHADE, no sky and no sun (the engine's
+ * black), black under the layers, the floor the engine's, lit round the
+ * fighters. King George Island's snow (dim) and swell go on, the engine's
+ * floor rolling too (drawn within 0x80048240 as the fighters' view is made);
+ * Stadium's big screen is off (the user's, 2026-12-29). */
 #include "tmst_core.h"
 #include "tmst_compat.h"
 #include "tmst_camera.h"
@@ -82,12 +89,13 @@ void tmst_tekken2_game_area(uint32_t *e3, uint32_t *e4);
  * upper VRAM half (the Remake's extras', never drawn in our fights) */
 uint32_t tmst_tekken2_trusted_memory(unsigned parity, uint32_t *size);
 int tmst_tekken1_drawn(void);            /* src/tekken2/tmst_tekken2_stages.c: a Tekken 1 pack drawn now */
+int tmst_tekken1_night(void);            /* ... in True Ogre's fight */
 
 enum { DRAWENV = 0x800a8c54, FRAME_PARITY = 0x800adefc, PAUSED = 0x80095494, CAMERA = 0x800a85c0 };
 enum { CELLS_MAX = 255, LAYERS_MAX = 16, RING_PIXELS = 6144, LAYER_RANK = 1022, SNOW_RANK = 10, COPY_RANK = 9,
        QUADS_MAX = 1200, QUAD_WORDS = 10, SKY_SLICES = 48, SKY_WORDS = SKY_SLICES * 5 * 9,
        FLAKES = 100, SNOW_FIELD_W = 512, SNOW_FIELD_H = 240, SUNSET_FRAMES = 1800,
-       DIRECT = 0x100, SCREEN_X = 576, SCREEN_Y = 0, SCREEN_W = 256, SCREEN_H = 112,
+       DIRECT = 0x100, SCREEN_X = 512, SCREEN_Y = 0, SCREEN_W = 256, SCREEN_H = 112,
        COPY_TOP = 96, COPY_BOTTOM = 468, COPY_PIECES = 4, COPY_ENV_WORDS = 7, COPY_PIECE_WORDS = 10, COPY_BACK_WORDS = 4,
        COPY_BYTES = (COPY_ENV_WORDS + COPY_PIECES * COPY_PIECE_WORDS + COPY_BACK_WORDS) * 4,
        FLOOR_RANK = 1021, FLOOR_PIECES = 2200, GROUND_WORDS = 6,
@@ -141,6 +149,11 @@ enum { PACK_NUMBER0 = 50 };
 static const int8_t LIFT[11] = { 45, 0, 0, 0, 0, 24, 58, 0, 0, 0, 0 };
 static const int32_t PARALLAX[11] = { 26 * 80000, 0, 0, 0, 0, 0, 46 * 80000, 0, 0, 0, 0 };
 static const int8_t SAND[11] = { 0, 0, 0, 0, 0, 0, 26, 0, 0, 0, 0 };
+/* The first layer drawn in True Ogre's fight: Monument Valley without its
+ * sun (0), Fiji from its palms (its clouds, sea and beach, 0 to 4, black
+ * instead: the user's, 2026-12-29). */
+static const int8_t NIGHT_FROM[11] = { 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0 };
+static int s_night_from;
 static int32_t s_parallax;
 static int s_sand;
 /* FAR: lines a stage's infinitely far layers (distance -1) go down, the
@@ -471,6 +484,7 @@ void tmst_tekken1_layers_load(const uint8_t *b, long size) {
     if (s_floor && e && *e) s_drop = -atoi(e);
     else if (s_floor && stage >= 0 && stage < (int)sizeof LIFT) s_drop = -LIFT[stage];
     s_parallax = stage >= 0 && stage < (int)sizeof LIFT ? PARALLAX[stage] : 0;
+    s_night_from = stage >= 0 && stage < (int)sizeof NIGHT_FROM ? NIGHT_FROM[stage] : 0;
     /* bench: TMST_T1_PARALLAX=n (a layer 80 000 away n lines down), TMST_T1_SAND=n
      * (the second gradient n lines lower) */
     if ((e = getenv("TMST_T1_PARALLAX")) && *e) s_parallax = atoi(e) * 80000;
@@ -527,10 +541,19 @@ void tmst_tekken1_layers_load(const uint8_t *b, long size) {
                  s_effect, (int)s_drop);
 }
 
-int tmst_tekken1_layers_wanted(void) { return s_loaded && tmst_tekken1_drawn(); }
+int tmst_tekken1_layers_wanted(void) { return s_loaded && (tmst_tekken1_drawn() || tmst_tekken1_night()); }
+/* The layers' colours in True Ogre's fight, 128 the pictures' own: the shade
+ * the engine gives arena 9's scenery (T3_NIGHT). Bench: TMST_T1_NIGHT=n. */
+enum { NIGHT_SHADE = 32, NIGHT_SNOW = 0x60505050 };
+static int s_night;                      /* this frame's drawing is the night's */
+static uint32_t night_shade(void) {
+    static int n = -1;
+    if (n < 0) { const char *e = getenv("TMST_T1_NIGHT"); n = e && *e ? atoi(e) & 0xff : NIGHT_SHADE; }
+    return (uint32_t)n * 0x010101u;
+}
 /* Stadium's big screen on (src/tekken2/tmst_tekken2_mirror.c: a model's
  * late packets, Devil's laser and the like, to its rank, as the mirror's) */
-int tmst_tekken1_screen_on(void) { return s_effect == 3 && tmst_tekken1_layers_wanted(); }
+int tmst_tekken1_screen_on(void) { return s_effect == 3 && s_loaded && tmst_tekken1_drawn(); }
 
 /* ---- the view ---- */
 
@@ -596,7 +619,7 @@ static void sky_now(uint8_t out[4][3]) {
 static const int DUSK[3] = { 96, 64, 51 };
 enum { LIGHT_TABLE = 0x80096c78, LIGHT_ENTRY = 28, COLOUR_MATRIX = 0x8009e5c0, ARENA = 0x800adc84 };
 int tmst_tekken1_dusk(int channel) {
-    if (s_effect != 1 || !tmst_tekken1_layers_wanted() || channel < 0 || channel > 2) return 128;
+    if (s_effect != 1 || !s_loaded || !tmst_tekken1_drawn() || channel < 0 || channel > 2) return 128;
     int f = s_frames < SUNSET_FRAMES ? s_frames : SUNSET_FRAMES;
     return 128 - (128 - DUSK[channel]) * f / SUNSET_FRAMES;
 }
@@ -702,7 +725,7 @@ static void snow_draw(const View *v, uint32_t base, double turned, double horizo
         uint32_t pk = take(4);
         if (!pk) return;
         int x = left + fx * width / SNOW_FIELD_W, y = fy * 2;
-        psx_mod_write_word(pk + 4, 0x60ffffffu);
+        psx_mod_write_word(pk + 4, s_night ? NIGHT_SNOW : 0x60ffffffu);
         psx_mod_write_word(pk + 8, xy(x, y));
         psx_mod_write_word(pk + 12, 2u << 16 | (uint32_t)(s_flakes[i].w == 2 ? 2 : 1));
         put(pk, 4);
@@ -1012,6 +1035,27 @@ static uint32_t fog_draw(const View *v, const uint8_t sky[4][3]) {
     return back;
 }
 
+/* From the background's lowest bottom down, one colour, in slices on the
+ * layers' curve. */
+static void ground_band(const View *v, uint32_t colour) {
+    double left = -v->margin - 8, right = 368 + v->margin + 8;
+    for (int i = 0; i < FOG_SLICES; i++) {
+        double a0 = v->centre + SKY_REACH * (2.0 * i / FOG_SLICES - 1), a1 = v->centre + SKY_REACH * (2.0 * (i + 1) / FOG_SLICES - 1);
+        double x0, y0, x1, y1;
+        if (!screen_of(v, a0, s_bg_low, &x0, &y0) || !screen_of(v, a1, s_bg_low, &x1, &y1)) continue;
+        y0 -= 2; y1 -= 2;            /* over the background's last rows: no rounded line between */
+        if (x1 < left || x0 > right || x1 - x0 > 1000 || (y0 >= 480 && y1 >= 480)) continue;
+        uint32_t pk = take(GROUND_WORDS);
+        if (!pk) break;
+        psx_mod_write_word(pk + 4, 0x28000000u | colour);
+        psx_mod_write_word(pk + 8, xy((int)lround(x0), (int)lround(y0 < -16 ? -16 : y0)));
+        psx_mod_write_word(pk + 12, xy((int)lround(x1) + 1, (int)lround(y1 < -16 ? -16 : y1)));
+        psx_mod_write_word(pk + 16, xy((int)lround(x0), 496));
+        psx_mod_write_word(pk + 20, xy((int)lround(x1) + 1, 496));
+        put(pk, GROUND_WORDS);
+    }
+}
+
 static void floor_draw(const View *v, uint32_t base, const uint8_t sky[4][3]) {
     s_ot = base + 4u * FLOOR_RANK;
     s_pieces = 0;
@@ -1062,24 +1106,7 @@ static void floor_draw(const View *v, uint32_t base, const uint8_t sky[4][3]) {
      * grid's sides, a line of it showed between the floor and the
      * background: Kyoto, headless 2026-11-22), in slices on the
      * layers' curve (put last: drawn first, under the tiles) */
-    if (s_t1_edge) {
-        double left = -v->margin - 8, right = 368 + v->margin + 8;
-        for (int i = 0; i < FOG_SLICES; i++) {
-            double a0 = v->centre + SKY_REACH * (2.0 * i / FOG_SLICES - 1), a1 = v->centre + SKY_REACH * (2.0 * (i + 1) / FOG_SLICES - 1);
-            double x0, y0, x1, y1;
-            if (!screen_of(v, a0, s_bg_low, &x0, &y0) || !screen_of(v, a1, s_bg_low, &x1, &y1)) continue;
-            y0 -= 2; y1 -= 2;            /* over the background's last rows: no rounded line between */
-            if (x1 < left || x0 > right || x1 - x0 > 1000 || (y0 >= 480 && y1 >= 480)) continue;
-            uint32_t pk = take(GROUND_WORDS);
-            if (!pk) break;
-            psx_mod_write_word(pk + 4, 0x28000000u | rgb(s_ground));
-            psx_mod_write_word(pk + 8, xy((int)lround(x0), (int)lround(y0 < -16 ? -16 : y0)));
-            psx_mod_write_word(pk + 12, xy((int)lround(x1) + 1, (int)lround(y1 < -16 ? -16 : y1)));
-            psx_mod_write_word(pk + 16, xy((int)lround(x0), 496));
-            psx_mod_write_word(pk + 20, xy((int)lround(x1) + 1, 496));
-            put(pk, GROUND_WORDS);
-        }
-    }
+    if (s_t1_edge) ground_band(v, rgb(s_ground));
     /* beyond: the mean colour from the horizon down (put last: drawn first;
      * not with Tekken 1's edge: the background there) */
     double ax, ay, bx, by;
@@ -1118,6 +1145,14 @@ static void cell_quad(const View *v, const Layer *l, const Cell *c, double a0, d
         if (y[k] < 480) below = 0;
     }
     if (left || right || above || below) return;
+    if (c->page & DIRECT && s_night) {             /* the big screen off: black (the layer behind has a picture there) */
+        uint32_t off = take(GROUND_WORDS);
+        if (!off) return;
+        psx_mod_write_word(off + 4, 0x28000000u);
+        for (int k = 0; k < 4; k++) psx_mod_write_word(off + 8 + 4 * k, xy((int)lround(x[k]), (int)lround(y[k])));
+        put(off, GROUND_WORDS);
+        return;
+    }
     uint32_t pk = take(QUAD_WORDS);
     if (!pk) return;
     unsigned u0 = c->u, u1 = c->u + (unsigned)l->width - 1, v0 = c->v, v1 = c->v + (unsigned)l->height - 1;
@@ -1129,7 +1164,7 @@ static void cell_quad(const View *v, const Layer *l, const Cell *c, double a0, d
     if (u1 > 255) u1 = 255;
     if (v1 > 255) v1 = 255;
     const unsigned us[4] = { u0, u1, u0, u1 }, vs[4] = { v0, v0, v1, v1 };
-    psx_mod_write_word(pk + 4, 0x2du << 24 | 0x808080u);
+    psx_mod_write_word(pk + 4, s_night ? 0x2cu << 24 | night_shade() : 0x2du << 24 | 0x808080u);
     for (int k = 0; k < 4; k++) {
         uint32_t uv = us[k] | vs[k] << 8;
         if (k == 0) uv |= clut << 16;
@@ -1230,7 +1265,8 @@ static double t1_drop(const View *v) {
 
 void tmst_tekken1_layers_draw(CPUState *cpu) {
     if (!s_loaded) return;
-    dusk_light(cpu);
+    s_night = tmst_tekken1_night();
+    if (!s_night) dusk_light(cpu);
     uint32_t room = 0, mem = tmst_tekken2_trusted_memory(psx_mod_read_word(FRAME_PARITY) & 1u, &room);
     if (!mem || room < FRAME_BYTES) return;
     uint32_t base = psx_mod_read_word(psx_mod_read_word(DRAWENV) + 4);
@@ -1305,8 +1341,11 @@ void tmst_tekken1_layers_draw(CPUState *cpu) {
         double near = edge_angle(&v, T1_GRID / 2 - 1) / ANGLE;
         if (near > 0 && near < s_bg_low) s_bg_low = near;
     }
+    /* at night black under the layers (drawn after them, before the floor):
+     * the engine's floor ends well before their bottoms, which hang on under ours */
+    if (s_night && s_t1_edge) ground_band(&v, 0);
     /* the layers, last to first (the first put last: drawn first) */
-    for (int k = (int)s_nlayers - 1; k >= 0; k--) {
+    for (int k = (int)s_nlayers - 1; k >= (s_night ? s_night_from : 0); k--) {
         const Layer *l = &s_layers[k];
         double down = layer_down_now(&v, k);
         for (int p = 0; p < l->places; p++) {
@@ -1325,8 +1364,8 @@ void tmst_tekken1_layers_draw(CPUState *cpu) {
     sky_now(sky);
     double sx, horizon;
     if (!screen_of(&v, v.centre, 0, &sx, &horizon)) horizon = 240;
-    sky_draw(&v, sky);
-    if (s_floor) floor_draw(&fv, base, sky);
+    if (!s_night) sky_draw(&v, sky);
+    if (s_floor && !s_night) floor_draw(&fv, base, sky);
     if (s_effect == 2) snow_draw(&v, base, v.centre / ANGLE, horizon);
-    if (s_effect == 3) screen_copy(base, parity);
+    if (s_effect == 3 && !s_night) screen_copy(base, parity);
 }

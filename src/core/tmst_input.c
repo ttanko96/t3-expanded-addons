@@ -5,6 +5,8 @@ enum { MAX_FILTERS = 6 };
 static TmstInputFilter filters[MAX_FILTERS];
 static int orders[MAX_FILTERS];
 static int count;
+static TmstInputFilter last;
+void tmst_input_set_last(TmstInputFilter f) { last = f; }
 
 int tmst_input_add_filter_at(TmstInputFilter f, int order) {
     for (int i = 0; i < count; i++) if (filters[i] == f) return 1;
@@ -26,7 +28,8 @@ uint16_t __tmst_chain_tekken3_outfits_input(int player, uint16_t buttons) {
 
 uint16_t __wrap_tekken3_outfits_input(int player, uint16_t buttons) {
     for (int i = 0; i < count; i++) buttons = filters[i](player, buttons);
-    return __tmst_chain_tekken3_outfits_input(player, buttons);
+    buttons = __tmst_chain_tekken3_outfits_input(player, buttons);
+    return last ? last(player, buttons) : buttons;
 }
 
 uint16_t tmst_input_run(int player, uint16_t buttons) { return __wrap_tekken3_outfits_input(player, buttons); }

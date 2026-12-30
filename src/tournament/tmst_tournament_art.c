@@ -38,9 +38,17 @@ static uint32_t blend(uint32_t dst, uint32_t src, int alpha) {     /* src over d
 
 /* ---- the canvas ---- */
 void art_fill(int x, int y, int w, int h, uint32_t argb) {
-    for (int row = y < 0 ? 0 : y; row < y + h && row < ART_H; row++)
-        for (int col = x < 0 ? 0 : x; col < x + w && col < ART_W; col++)
-            art_canvas[row * ART_W + col] = blend(art_canvas[row * ART_W + col], argb, 255);
+    int left = x < 0 ? 0 : x, right = x+w > ART_W ? ART_W : x+w;
+    int bottom = y+h > ART_H ? ART_H : y+h;
+    if (left >= right || !(argb >> 24)) return;
+    for (int row = y < 0 ? 0 : y; row < bottom; row++) {
+        uint32_t *line = art_canvas + row * ART_W;
+        if ((argb >> 24) == 255) {
+            for (int col = left; col < right; col++) line[col] = argb;
+        } else {
+            for (int col = left; col < right; col++) line[col] = blend(line[col], argb, 255);
+        }
+    }
 }
 void art_frame(int x, int y, int w, int h, int t, uint32_t argb) {
     art_fill(x, y, w, t, argb); art_fill(x, y + h - t, w, t, argb);
@@ -76,7 +84,8 @@ void art_blit(const ArtImage *src, int x, int y, int w, int h, int mode, int alp
             int cx = x + col;
             if (cx < 0 || cx >= ART_W) continue;
             int sc = mode & ART_MIRROR ? w - 1 - col : col;
-            uint32_t c = sample(src, sc * sx + sx / 2 - 32768, row * sy + sy / 2 - 32768);
+            uint32_t c = src->w == w && src->h == h ? src->px[row*w + sc] :
+                         sample(src, sc * sx + sx / 2 - 32768, row * sy + sy / 2 - 32768);
             if ((mode & ART_GREY) && c >> 24) {
                 int l = (int)((c >> 16 & 255) * 30 + (c >> 8 & 255) * 59 + (c & 255) * 11) / 100 * 45 / 100;
                 c = (c & 0xff000000u) | (uint32_t)l * 0x010101u;
@@ -130,7 +139,82 @@ void art_background(const char *name) {
  * 14 x 24 from u 172, six to a row: 1..9, A..Z, ! ---- */
 enum { GLYPHS = 36, GLYPH_W = 14, GLYPH_H = 24, ADVANCE = 13, FONT_X = 832, FONT_U = 172, CLUT_X = 336, CLUT_Y = 505,
        SHADOW = 0x010101 };                                 /* nearly black: 0 would mean no shadow */
-static uint32_t glyph_px[GLYPHS][GLYPH_W * GLYPH_H];
+extern const char *tekken3_arcade_stages_dir(void) __attribute__((weak));
+enum { HD_W = 18 };                                         /* the arcade HUD's cells: 18 x 24 */
+/* Both HD_W wide once hd_ready, else GLYPH_W (glyph_w()). */
+static uint32_t glyph_px[GLYPHS][HD_W * GLYPH_H];           /* in the font's own palette */
+static uint32_t white_glyph[GLYPHS][HD_W * GLYPH_H];
+static uint8_t font_index[GLYPHS][HD_W * GLYPH_H];           /* the palette's indices, as wide */
+static uint16_t font_clut[16];
+/* Both selector sheets use indices 1..5 for the face, 6..10 for
+ * antialiasing and 11..12 for the baked bevel. Keep only the face mask. */
+static uint32_t white_texel(unsigned index) {
+    if (!index || index >= 11) return 0;
+    unsigned alpha = index <= 5 ? 255 : (11-index)*42;
+    return (alpha << 24) | 0xffffffu;
+}
+/* Letters of the announcements' font (page 14, 24 x 40, the board's 32 x 40),
+ * their own light in indices 1..10, the edge 11 and 12. */
+static const char big_letters[] = "VSCHAMPION";
+enum { BIG_LETTERS = sizeof big_letters - 1 };
+static uint8_t big_index[BIG_LETTERS][ART_BIG_W * 2 * ART_BIG_HALF];
+static int big_ready;
+static int hd_ready;
+static int glyph_w(void) { return hd_ready ? HD_W : GLYPH_W; }
+
+/* The CPU canvas bypasses the runtime's sprite substitution. Match the
+ * installed Arcade HUD v7 font 1 cells by PS1 UV for all its text. */
+static int read_hd_font(FILE *f) {
+    unsigned char h[7], cell[2 + HD_W*GLYPH_H];
+    if (fread(h,1,7,f) != 7 || memcmp(h,"T3AH",4) || h[4] != 7 || h[5] || h[6] > 8) return 0;
+    int sets = h[6], big = 0;
+    for (int i = 0; i < sets; i++) {
+        if (fread(h,1,7,f) != 7) return 0;
+        if (h[0] == 14 && h[1] == 24 && h[2] == 40 && h[3] == ART_BIG_W && h[4] == 2*ART_BIG_HALF && !(h[6]&2)) {
+            unsigned char b[2 + ART_BIG_W*2*ART_BIG_HALF];
+            for (int n = 0; n < h[5]; n++) {
+                if (fread(b,1,sizeof b,f) != sizeof b) return 0;
+                for (int k = 0; k < BIG_LETTERS; k++) {
+                    int at = big_letters[k] - 'A';              /* eight to a row */
+                    if (b[0] != at%8*24 || b[1] != at/8*40) continue;
+                    for (int j = 0; j < ART_BIG_W*2*ART_BIG_HALF; j++) big_index[k][j] = b[j+2] & 15;
+                    big |= 1 << k;
+                }
+            }
+            big_ready = big == (1 << BIG_LETTERS) - 1;
+            continue;
+        }
+        if (h[0] != 13 || h[1] != GLYPH_W || h[2] != GLYPH_H ||
+            h[3] != HD_W || h[4] != GLYPH_H || (h[6]&2)) {
+            long bytes = 2 + h[3]*h[4] + ((h[6]&2) ? 34 : 0);
+            if (fseek(f,bytes*h[5],SEEK_CUR)) return 0;
+            continue;
+        }
+        if (h[5] < GLYPHS) return 0;
+        for (int g = 0; g < GLYPHS; g++) {
+            if (fread(cell,1,sizeof cell,f) != sizeof cell ||
+                cell[0] != FONT_U+g%6*GLYPH_W || cell[1] != g/6*GLYPH_H) return 0;
+            for (int j = 0; j < HD_W*GLYPH_H; j++) {
+                unsigned c = cell[j+2];
+                if (c >= 16) return 0;
+                font_index[g][j] = (unsigned char)c;
+            }
+        }
+        return 1;
+    }
+    return 0;
+}
+static void load_hd_font(void) {
+    const char *dir = tekken3_arcade_stages_dir ? tekken3_arcade_stages_dir() : NULL;
+    if (!dir) return;
+    char path[4400];
+    snprintf(path,sizeof path,"%s/hud-arcade.bin",dir);
+    FILE *f = fopen(path,"rb");
+    if (!f) return;
+    hd_ready = read_hd_font(f);
+    fclose(f);
+    if (hd_ready) tmst_log("tournament: the arcade HUD's title font loaded");
+}
 static int font_read;
 int art_font_ready(void) { return font_read; }
 int art_font_capture(void) {
@@ -138,20 +222,30 @@ int art_font_capture(void) {
     uint16_t clut[16], page[64 * 6 * GLYPH_H];
     if (!tmst_compat_vram_read(CLUT_X, CLUT_Y, 16, 1, clut) || !tmst_compat_vram_read(FONT_X, 0, 64, 6 * GLYPH_H, page))
         return 0;
+    /* Load the full HD set first. An incomplete file falls back as a unit. */
+    if (!hd_ready) load_hd_font();
     int lit = 0;
     for (int g = 0; g < GLYPHS; g++)
         for (int v = 0; v < GLYPH_H; v++)
             for (int u = 0; u < GLYPH_W; u++) {
                 int tu = FONT_U + g % 6 * GLYPH_W + u, tv = g / 6 * GLYPH_H + v;
-                uint32_t c = 0;
-                if (tu < 256) {
-                    unsigned idx = page[tv * 64 + tu / 4] >> (tu % 4 * 4) & 15;
-                    c = idx ? argb_of(clut[idx]) : 0;
-                }
-                glyph_px[g][v * GLYPH_W + u] = c;
+                unsigned idx = tu < 256 ? page[tv * 64 + tu / 4] >> (tu % 4 * 4) & 15 : 0;
+                uint32_t c = idx ? argb_of(clut[idx]) : 0;
                 lit += c != 0;
+                if (hd_ready) continue;
+                font_index[g][v * GLYPH_W + u] = (uint8_t)idx;
+                glyph_px[g][v * GLYPH_W + u] = c;
+                white_glyph[g][v * GLYPH_W + u] = white_texel(idx);
             }
     if (lit < 200) return 0;                                  /* not the font (yet) */
+    /* The two machines order the palette's colours alike. */
+    for (int g = 0; hd_ready && g < GLYPHS; g++)
+        for (int i = 0; i < HD_W * GLYPH_H; i++) {
+            unsigned idx = font_index[g][i];
+            glyph_px[g][i] = idx ? argb_of(clut[idx]) : 0;
+            white_glyph[g][i] = white_texel(idx);
+        }
+    memcpy(font_clut, clut, sizeof font_clut);
     font_read = 1;
     tmst_log("tournament: the title font read from VRAM");
     return 1;
@@ -168,21 +262,25 @@ int art_text_width(const char *s, int scale) {
     int n = (int)strlen(s);
     return n ? unit_x((n * ADVANCE + GLYPH_W - ADVANCE) * scale / 100) : 0;
 }
+/* The font's colour c in `colour` (its light and dark), alpha as c's. */
+static uint32_t inked(uint32_t c, uint32_t colour) {
+    int l = (int)((c >> 16 & 255) * 30 + (c >> 8 & 255) * 59 + (c & 255) * 11) / 100;
+    uint32_t out = c & 0xff000000u;
+    for (int s = 0; s < 24; s += 8) {
+        int v = (int)(colour >> s & 255) * (l + 40) / 200;
+        out |= (uint32_t)(v > 255 ? 255 : v) << s;
+    }
+    return out;
+}
 static void glyph_blit(int g, int x, int y, int w, int h, uint32_t colour, uint32_t shadow) {
-    ArtImage im = {glyph_px[g], GLYPH_W, GLYPH_H};
+    ArtImage im = {glyph_px[g], glyph_w(), GLYPH_H};
     if (!colour && !shadow) { art_blit(&im, x, y, w, h, ART_PLAIN, 255); return; }
-    uint32_t tmp[GLYPH_W * GLYPH_H];
-    for (int i = 0; i < GLYPH_W * GLYPH_H; i++) {
-        uint32_t c = glyph_px[g][i];
+    uint32_t tmp[HD_W * GLYPH_H];
+    for (int i = 0; i < im.w * im.h; i++) {
+        uint32_t c = im.px[i];
         if (!(c >> 24)) { tmp[i] = 0; continue; }
         if (shadow) { tmp[i] = (c & 0xff000000u) | (shadow & 0xffffff); continue; }
-        int l = (int)((c >> 16 & 255) * 30 + (c >> 8 & 255) * 59 + (c & 255) * 11) / 100;
-        uint32_t out = c & 0xff000000u;
-        for (int s = 0; s < 24; s += 8) {
-            int v = (int)(colour >> s & 255) * (l + 40) / 200;
-            out |= (uint32_t)(v > 255 ? 255 : v) << s;
-        }
-        tmp[i] = out;
+        tmp[i] = inked(c, colour);
     }
     im.px = tmp;
     art_blit(&im, x, y, w, h, ART_PLAIN, shadow ? 150 : 255);
@@ -223,7 +321,85 @@ static void button(char b, int cx, int cy, int r) {
             for (int x = -sx; x <= sx; x++)
                 if (y < -s + 2 * t || y > s - 2 * t || x < -sx + unit_x(2 * t) || x > sx - unit_x(2 * t)) put(cx + x, cy + y, c);
 }
-int art_text(const char *s, int x, int y, int align, int scale, uint32_t colour) {
+/* Metallic title fill in source rows, shared by the 14 and 18 pixel
+ * selector sheets. The narrow reflection sits above a darker gold band. */
+static void gold_face(ArtImage *im, uint32_t *dst) {
+    static const uint32_t gold[GLYPH_H] = {
+        0xffe399,0xfff1b3,0xffe580,0xffcf47,0xf6b52b,0xf3ae22,
+        0xfbbd2f,0xffcd48,0xffdf75,0xffed9f,0xfffacf,0xfff7bc,
+        0xffde60,0xd99014,0xbf7208,0xd98b0b,0xeea91a,0xffc337,
+        0xffd654,0xffe98a,0xffce44,0xd48a13,0x985608,0x764006
+    };
+    for (int y = 0; y < im->h; y++) for (int x = 0; x < im->w; x++) {
+        int i = y*im->w+x;
+        uint32_t fill = gold[y];
+        if (!y || (im->px[i-im->w] >> 24) < 96) fill = 0xffefac;
+        else if (y+1 == im->h || (im->px[i+im->w] >> 24) < 96) fill = 0xa86308;
+        dst[i] = (im->px[i] & 0xff000000u) | fill;
+    }
+    im->px = dst;
+}
+enum LetterStyle { ORIGINAL_FACE, WHITE_FACE, GOLD_FACE, SILVER_FACE, GREEN_FACE, RED_FACE, BRONZE_FACE };
+/* Stroke at output resolution so compact results rows retain a full pixel
+ * on all sides. Complete the entire stroke pass before painting faces. */
+static void outlined_glyph(int g, int x, int y, int w, int h, int stroke, enum LetterStyle style) {
+    ArtImage im = {white_glyph[g], glyph_w(), GLYPH_H};
+    if (!stroke) {
+        uint32_t pixels[HD_W * GLYPH_H];
+        if (style == GOLD_FACE || style == SILVER_FACE || style == GREEN_FACE || style == RED_FACE ||
+                   style == BRONZE_FACE) {
+            gold_face(&im,pixels);
+            if (style != GOLD_FACE) for (int i = 0; i < im.w*im.h; i++) {
+                unsigned v = (pixels[i] >> 8) & 255;
+                unsigned rgb = style == GREEN_FACE
+                    ? ((v/9)<<16) | ((72+v*3/8)<<8) | (38+v/4)
+                    : style == RED_FACE ? ((130+v*49/100)<<16) | ((12+v/4)<<8) | (16+v/4)
+                    : style == BRONZE_FACE ? ((70+v*58/100)<<16) | ((28+v*44/100)<<8) | (10+v*26/100)
+                    : ((55+v*3/4)<<16) | ((65+v*3/4)<<8) | (85+v*2/3);
+                pixels[i] = (pixels[i] & 0xff000000u) | rgb;
+            }
+        }
+        art_blit(&im,x,y,w,h,ART_PLAIN,255);
+        return;
+    }
+    if (w <= 0 || h <= 0) return;
+    int sx = (im.w << 16)/w, sy = (im.h << 16)/h;
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+        uint32_t c = sample(&im,i*sx+sx/2-32768,j*sy+sy/2-32768);
+        if ((c >> 24) >= 96)
+            art_fill(x+i-stroke,y+j-stroke,2*stroke+1,2*stroke+1,0xff000000u);
+    }
+}
+/* The title font has no percent sign: two rings and a stroke, in its cell. */
+static void percent(int x, int y, int w, int h, int grow, uint32_t argb) {
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+        double u = (i+.5)*GLYPH_W/w, v = (j+.5)*GLYPH_H/h;
+        double a = (u-3.6)*(u-3.6)+(v-7)*(v-7)*.6, b = (u-10.2)*(u-10.2)+(v-17)*(v-17)*.6;
+        double line = (u-6.9)+(v-12)*.42;                          /* leaning as the letters do */
+        int in = (a <= 10.5 && a >= 1.2) || (b <= 10.5 && b >= 1.2) || (line >= -1.1 && line <= 1.1 && v >= 3 && v <= 21);
+        if (in) art_fill(x+i-grow,y+j-grow,2*grow+1,2*grow+1,argb);
+    }
+}
+/* Nor a slash: a stroke as thick as the letters', the lower half in `low`. */
+static void slash_sign(int x, int y, int w, int h, int grow, uint32_t argb, uint32_t low) {
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+        double u = (i+.5)*GLYPH_W/w, v = (j+.5)*GLYPH_H/h, line = (u-6.9)+(v-12)*.42;
+        if (line >= -1.6 && line <= 1.6 && v >= 2 && v <= 21)
+            art_fill(x+i-grow,y+j-grow,2*grow+1,2*grow+1,v < 12 ? argb : low);
+    }
+}
+/* Nor a comma: the full stop's square with a tail under it, to the left.
+ * An apostrophe is the same at the letters' top, past the middle of its cell
+ * (a wide letter before it, TOWN'S, reaches into the cell's left edge). */
+static void comma(int high, int x, int y, int cell, int h, int grow, uint32_t argb) {
+    int d = h/5 > 2 ? h/5 : 2, w = unit_x(d), top = high ? y + h/12 : y + h*7/8 - d;
+    if (high) x += (cell - w)*5/8;
+    art_fill(x-grow,top-grow,w+2*grow,d+2*grow,argb);
+    for (int j = 0; j < d; j++)
+        art_fill(x+w/2-(j+1)*w/(2*d)-grow,top+d+j-grow,(w+1)/2+2*grow,1+2*grow,argb);
+}
+static int text_line(enum LetterStyle style, const char *s, int x, int y, int align, int scale, uint32_t colour) {
+    int outlined = style != ORIGINAL_FACE;
     int h = GLYPH_H * scale / 100;
     if (!font_read) {
         /* the UI font (Fira Sans, its SCREEN face) till the title font is
@@ -233,29 +409,181 @@ int art_text(const char *s, int x, int y, int align, int scale, uint32_t colour)
         double sy = h * 7.0 / 8 / f->cap, sx = sy * 1.75;
         int width = (int)(tmst_ui_width(f, s) * sx + 0.5);
         x -= align == 1 ? width / 2 : align == 2 ? width : 0;
+        if (outlined) {
+            int r = scale >= 100 ? 2 : 1;
+            for (int dy = -r; dy <= r; dy++) for (int dx = -r; dx <= r; dx++)
+                if (dx || dy) tmst_ui_text_scaled(art_canvas,ART_W,ART_H,x+dx,y+dy,sx,sy,f,s,0xff000000u);
+        }
         tmst_ui_text_scaled(art_canvas, ART_W, ART_H, x, y, sx, sy, f, s, 0xff000000u | (colour ? colour : 0xe8b830));
         return width;
     }
     int width = art_text_width(s, scale);
     x -= align == 1 ? width / 2 : align == 2 ? width : 0;
     int w = unit_x(GLYPH_W * scale / 100), off = scale >= 80 ? 2 : 1;
-    for (int pass = 0; pass < 2; pass++)                     /* the shadow, then the letters */
+    int stroke = scale >= 100 ? 2 : 1;
+    for (int pass = 0; pass < 2; pass++)
         for (int i = 0; s[i]; i++) {
             int cx = x + unit_x(i * ADVANCE * scale / 100), g = glyph_of(s[i]);
             if (pass && s[i] >= ART_CROSS && s[i] <= ART_SQUARE)    /* over this cell and the next */
                 button(s[i], cx + unit_x(ADVANCE * scale / 100), y + h / 2, h * 6 / 10);
             if (s[i] == '.') {               /* the title font has no full stop: a square on the line (DOCTOR B., issue #14) */
                 int d = h / 5 > 2 ? h / 5 : 2, dx = cx, dy = y + h * 7 / 8 - d;
-                if (pass == 0) art_fill(dx + off, dy + off, unit_x(d), d, 0xff000000u | SHADOW);
+                if (!pass && outlined) art_fill(dx-stroke,dy-stroke,unit_x(d)+2*stroke,d+2*stroke,0xff000000u);
+                else if (pass == 0) art_fill(dx + off, dy + off, unit_x(d), d, 0xff000000u | SHADOW);
                 else art_fill(dx, dy, unit_x(d), d, 0xff000000u | (colour ? colour : 0xe8b830));
                 continue;
             }
+            if (s[i] == '-') {               /* nor a hyphen: a bar at half height (JACK-2) */
+                int d = h / 6 > 2 ? h / 6 : 2, dx = cx + w / 8, dw = w * 5 / 8, dy = y + (h - d) / 2;
+                if (!pass && outlined) art_fill(dx-stroke,dy-stroke,dw+2*stroke,d+2*stroke,0xff000000u);
+                else if (pass == 0) art_fill(dx + off, dy + off, dw, d, 0xff000000u | SHADOW);
+                else art_fill(dx, dy, dw, d, 0xff000000u | (colour ? colour : 0xe8b830));
+                continue;
+            }
+            if (s[i] == ',' || s[i] == '\'') {
+                int high = s[i] == '\'';
+                if (outlined) comma(high,cx,y,w,h,pass ? 0 : stroke,0xff000000u | (pass ? colour ? colour : 0xe8b830 : 0));
+                else comma(high,cx+(pass ? 0 : off),y+(pass ? 0 : off),w,h,0,0xff000000u | (!pass ? SHADOW : colour ? colour : 0xe8b830));
+                continue;
+            }
+            if (s[i] == '%') {
+                if (outlined) percent(cx,y,w,h,pass ? 0 : stroke,pass ? 0xffffffffu : 0xff000000u);
+                else percent(cx+(pass ? 0 : off),y+(pass ? 0 : off),w,h,0,0xff000000u | (!pass ? SHADOW : colour ? colour : 0xe8b830));
+                continue;
+            }
+            if (s[i] == '/') {
+                uint32_t ink = 0xff000000u | (!pass ? SHADOW : colour ? colour : 0xe8b830);
+                if (outlined && !pass) slash_sign(cx,y,w,h,stroke,0xff000000u,0xff000000u);
+                else if (outlined) slash_sign(cx,y,w,h,0,style == GOLD_FACE ? 0xffffdc6cu : 0xffffffffu,style == GOLD_FACE ? 0xffe0a028u : 0xffffffffu);
+                else slash_sign(cx+(pass ? 0 : off),y+(pass ? 0 : off),w,h,0,ink,ink);
+                continue;
+            }
             if (g < 0) continue;
-            if (pass == 0) glyph_blit(g, cx + off, y + off, w, h, 0, SHADOW);
+            if (outlined) outlined_glyph(g,cx,y,w,h,pass ? 0 : stroke,style);
+            else if (pass == 0) glyph_blit(g, cx + off, y + off, w, h, 0, SHADOW);
             else glyph_blit(g, cx, y, w, h, colour, 0);
         }
     return width;
 }
+
+/* ---- the lines kept for the GPU (art_letters_begin) ----
+ * The strip: the cells on its first rows, page after page of 64 halfwords
+ * (12 letters each; the two buttons after them), the palettes under them. */
+enum { PAGE_CELLS = 12, PAGE_HW = 64, BUTTON_PAGE = (GLYPHS + PAGE_CELLS - 1) / PAGE_CELLS, PALETTES = 24,
+       PAGE_BIG = 7 };                                      /* a page's halves of the big letters, after the buttons' page */
+static ArtLine lines[ART_LINES];
+static int line_count, keeping, strip_built, palette_count;
+static uint32_t palette_of[PALETTES];
+static uint16_t strip[ART_STRIP_H][ART_W];
+void art_letters_begin(void) { line_count = 0; keeping = font_read; }
+void art_letters_end(void) { keeping = 0; }
+int art_lines(const ArtLine **out) { *out = lines; return line_count; }
+int art_letter_cell(char c) { return glyph_of(c); }
+int art_big_cell(char c) {
+    const char *at = c && big_ready ? strchr(big_letters, c) : NULL;
+    return at ? ART_CELL_BIG + 2 * (int)(at - big_letters) : -1;
+}
+uint32_t art_flat_ink(uint32_t c) {
+    return c == ART_GOLD_INK || c == ART_BIG_GOLD ? 0xe8b830 : c == ART_SILVER_INK || c == ART_BIG_SILVER ? 0xc0c8d8 : c;
+}
+int art_cell_w(int cell) { return cell >= ART_CELL_BIG ? ART_BIG_W : cell >= ART_CELL_CROSS ? ART_BUTTON_W : glyph_w(); }
+int art_cell_u(int cell) {
+    return cell >= ART_CELL_BIG ? (BUTTON_PAGE + 1 + (cell - ART_CELL_BIG) / PAGE_BIG) * PAGE_HW * 4 + (cell - ART_CELL_BIG) % PAGE_BIG * ART_BIG_W :
+           cell >= ART_CELL_CROSS ? BUTTON_PAGE * PAGE_HW * 4 + (cell - ART_CELL_CROSS) * ART_BUTTON_W :
+                                    cell / PAGE_CELLS * PAGE_HW * 4 + cell % PAGE_CELLS * ART_CELL_W;
+}
+static void strip_texel(int u, int v, unsigned idx) { strip[v][u / 4] |= (uint16_t)(idx << (u % 4 * 4)); }
+/* A button's symbol, round and thick, each texel by 16 samples: 1 ink, 2 half. */
+static void strip_button(int cell) {
+    for (int v = 0; v < ART_CELL_H; v++) for (int u = 0; u < ART_BUTTON_W; u++) {
+        int in = 0;
+        for (int k = 0; k < 16; k++) {
+            double x = u + (k % 4 + .5) / 4 - ART_BUTTON_W / 2., y = v + (k / 4 + .5) / 4 - ART_CELL_H / 2.;
+            double r = x * x + y * y, a = x - y, b = x + y;
+            in += cell == ART_CELL_CIRCLE ? r <= 11 * 11 && r >= 8 * 8 :
+                  x > -10 && x < 10 && y > -10 && y < 10 && ((a < 2.1 && a > -2.1) || (b < 2.1 && b > -2.1));
+        }
+        strip_texel(art_cell_u(cell) + u, v, in >= 11 ? 1 : in >= 5 ? 2 : 0);
+    }
+}
+const uint16_t *art_letters_strip(void) {
+    if (!strip_built && font_read) {
+        for (int g = 0; g < GLYPHS; g++)
+            for (int i = 0; i < glyph_w() * GLYPH_H; i++)
+                strip_texel(art_cell_u(g) + i % glyph_w(), i / glyph_w(), font_index[g][i]);
+        strip_button(ART_CELL_CROSS); strip_button(ART_CELL_CIRCLE);
+        for (int k = 0; big_ready && k < BIG_LETTERS; k++)
+            for (int i = 0; i < ART_BIG_W * 2 * ART_BIG_HALF; i++) {
+                int v = i / ART_BIG_W, cell = ART_CELL_BIG + 2 * k + v / ART_BIG_HALF;
+                strip_texel(art_cell_u(cell) + i % ART_BIG_W, v % ART_BIG_HALF, big_index[k][i]);
+            }
+        strip_built = 1;
+    }
+    return strip[0];
+}
+static uint16_t texel15(uint32_t c) {                        /* opaque: black as 0x8000, 0 being see-through */
+    uint16_t t = (uint16_t)((c >> 19 & 31) | (c >> 11 & 31) << 5 | (c >> 3 & 31) << 10);
+    return t ? t : 0x8000;
+}
+void art_letters_palette(uint32_t colour, int *x, int *y) {
+    int p = 0;
+    while (p < palette_count && palette_of[p] != colour) p++;
+    if (p == palette_count) {
+        if (p == PALETTES) p = 0; else palette_of[palette_count++] = colour;
+    }
+    *x = p * 16; *y = ART_CELL_H;
+    uint16_t *pal = &strip[*y][*x];
+    if (palette_of[p] != colour || pal[1]) return;
+    if (colour == ART_CROSS_INK || colour == ART_CIRCLE_INK) {
+        pal[1] = texel15(colour == ART_CROSS_INK ? 0x7aa7ff : 0xff6b6b); pal[2] = pal[1] | 0x8000;
+        return;
+    }
+    if (colour == ART_BIG_GOLD || colour == ART_BIG_SILVER) {                 /* the metal labels' colours */
+        static const uint8_t light[11] = {0, 255, 236, 222, 204, 184, 162, 138, 112, 84, 48};
+        for (int i = 1; i < 16; i++) {
+            static const uint32_t gold[11] = {0, 0xfff2b0, 0xffe07c, 0xfcd05c, 0xf8bc38, 0xeeaa28, 0xe09a1c, 0xcc8616, 0xb87410, 0x9a5c0a, 0x6a3a04};
+            uint32_t v = i < 11 ? light[i] : 0;
+            if (colour == ART_BIG_GOLD) { pal[i] = texel15(i < 11 ? gold[i] : 0); continue; }
+            pal[i] = texel15(v ? (55 + v * 3 / 4) << 16 | (62 + v * 3 / 4) << 8 | (85 + v * 2 / 3) : 0);
+        }
+        return;
+    }
+    if (colour == ART_METAL_INK) {
+        for (int i = 1; i < 16; i++) {
+            uint32_t c = argb_of(font_clut[i]);
+            int l = (int)((c >> 16 & 255) * 30 + (c >> 8 & 255) * 59 + (c & 255) * 11) / 100, v = (l - 50) * 255 / 110;
+            pal[i] = !(c >> 24) ? 0 : texel15((uint32_t)(v < 0 ? 0 : v > 255 ? 255 : v) * 0x10101u);
+        }
+        return;
+    }
+    for (int i = 1; i < 16; i++) {
+        uint32_t c = argb_of(font_clut[i]);
+        pal[i] = !(c >> 24) ? 0 : colour == ART_SHADOW ? 0x8000 : texel15(colour ? inked(c, colour) : c);
+    }
+}
+int art_text(const char *s, int x, int y, int align, int scale, uint32_t colour) {
+    if (keeping && line_count < ART_LINES) {
+        ArtLine *l = &lines[line_count++];
+        snprintf(l->s, sizeof l->s, "%s", s);
+        l->x = x; l->y = y; l->align = align; l->scale = scale; l->colour = colour;
+        int px, py;
+        art_letters_palette(colour, &px, &py);               /* in the strip before it is shown */
+        return art_text_width(s, scale);
+    }
+    return text_line(ORIGINAL_FACE,s,x,y,align,scale,art_flat_ink(colour));
+}
+int art_text_outlined(const char *s, int x, int y, int align, int scale) {
+    return text_line(WHITE_FACE,s,x,y,align,scale,0xffffff);
+}
+void art_label(const char *s, int x, int y, int align, int scale, enum ArtLettering lettering) {
+    static const enum LetterStyle styles[] = {GOLD_FACE,SILVER_FACE,GREEN_FACE,RED_FACE,BRONZE_FACE};
+    static const uint32_t fallback[] = {0xffcf47,0xc0c8d8,0x10844e,0xe8323a,0xd08040};
+    text_line(styles[lettering],s,x,y,align,scale,fallback[lettering]);
+}
+void art_gold_heading(const char *s, int x, int y, int scale) {
+    text_line(GOLD_FACE,s,x,y,0,scale,0xffcf47);
+}
+
 
 /* ---- faces ---- */
 enum { FACES = 72, KEY = 24 };
@@ -274,8 +602,30 @@ static int face_slot(const char *key, int make) {
 static void cache_path(const char *key, char *out, size_t size) {
     snprintf(out, size, "%s/addons/tmst/workspace/tournament/portraits/%s.png", tmst_files_root(), key);
 }
+/* Keep registration separate from image decoding. The character grid
+ * belongs to the game. Our copy is only needed by a rendered card. */
+static struct { int pending, stock_id, dr; } deferred[FACES];
+void art_register_face(const char *key, int stock_id, int dr) {
+    int i = face_slot(key,1);
+    if (i < 0) return;
+    deferred[i].stock_id = stock_id;
+    deferred[i].dr = dr;
+    deferred[i].pending = 1;
+}
+static void ensure_face(const char *key) {
+    int i = key ? face_slot(key,0) : -1;
+    if (i < 0 || !deferred[i].pending) return;
+    deferred[i].pending = 0;
+    if (deferred[i].stock_id >= 0) art_load_stock_hd(key,(unsigned)deferred[i].stock_id);
+    else art_load_guest(key,deferred[i].dr);
+}
+int art_icon_captured(const char *key) {
+    int i = face_slot(key,0);
+    return i >= 0 && (faces[i].icon.px || faces[i].hd_icon.px);
+}
 enum { KEY_COLOUR = 0xff00ff };                            /* see-through in the cache's RGB files */
 const ArtImage *art_icon(const char *key) {
+    ensure_face(key);
     int i = key ? face_slot(key, 0) : -1;
     if (i >= 0 && faces[i].hd_icon.px) return &faces[i].hd_icon;
     if (i >= 0 && faces[i].icon.px) return &faces[i].icon;
@@ -284,6 +634,7 @@ const ArtImage *art_icon(const char *key) {
     return key && !strcmp(key, "trueogre") ? art_icon("ogre") : NULL;
 }
 const ArtImage *art_portrait(const char *key) {
+    ensure_face(key);
     int i = key ? face_slot(key, 0) : -1;
     if (i >= 0 && faces[i].hd_portrait.px) return &faces[i].hd_portrait;
     return art_portrait_cached(key);
@@ -395,7 +746,6 @@ static int hd_image(const char *key, const char *suffix, int w, int h, ArtImage 
  * (tekken3_arcade_stages_dir, weak: absent before 1.5.1, then none used).
  * Made by its setup from tekken3.zip; none for Gon, Anna, Dr. B (the
  * grid's and the loading screen's pictures stay theirs). */
-extern const char *tekken3_arcade_stages_dir(void) __attribute__((weak));
 void art_load_stock_hd(const char *key, unsigned id) {
     int i = face_slot(key, 1);
     const char *dir = tekken3_arcade_stages_dir ? tekken3_arcade_stages_dir() : NULL;

@@ -26,8 +26,6 @@ int tmst_guard(const char *mod, unsigned needs);
 int tmst_tekken2_music_active(void);
 /* Its switch (tmst.tekken2), for its parts: nonzero when on. */
 int tmst_tekken2_on(void);
-/* Tekken 1 Content's switch (tmst.tekken1, src/tekken1/tmst_tekken1.c), for its parts. */
-int tmst_tekken1_on(void);
 
 /* Tournament Mode (src/tournament/tmst_tournament.c): the stage of the fight
  * in `mode` being loaded, when it is a tournament's match whose stage is the
@@ -93,13 +91,25 @@ int tmst_skins_cpu_random(void);
  * same row): the game's costume, its TTT1 model (-1 none), its skin (-1 none), *ps1 the PS1
  * model; 1 drawn, 0 none. */
 int tmst_skins_random_costume(unsigned id, unsigned draw, unsigned *costume, int *variant, int *skin, int *ps1);
+/* ... and a costume drawn for fighter id in slot among all of its rows, as Team Battle's
+ * Random fill (VS Mode+'s START): worn as if taken on the panel. `costume` the game's, kept
+ * where the fighter has no row of its own; returns the game's costume to fight in. */
+unsigned tmst_skins_fill(unsigned slot, unsigned id, unsigned costume);
 /* Tournament Mode, for the Skin Selector: the skin (T3_SKIN_*) its opponent
  * `id` wears in the match on (the player's EXTRA), -1 none. */
 int tmst_tournament_skin(unsigned id);
+/* ... and whether fighter `id` in `slot` wears a Challenge duel's own clothes: no row
+ * the player took on the panel earlier goes over them. */
+int tmst_tournament_dresses(unsigned slot, unsigned id);
 /* src/tekken2/tmst_tekken2_stages.c: a tournament's Tekken 3 arena (or TTT
  * stage's arena) to hold until its fight, -1 none; the tournament's VBlank
  * writes it. */
 int tmst_stage_forced_arena(void);
+/* ... and the piece that goes with it, -1 the fighter's (VS Mode+'s draw). */
+int tmst_stage_forced_music(void);
+/* VS Mode+ (src/vsplus/tmst_vsplus.c): nonzero while the VS fight being set up
+ * was drawn with START: its stage is drawn too, whatever the STAGE line holds. */
+int tmst_vsplus_random_stage(void);
 
 /* Defined by Unified Character Select (tmst.ui.unified-select) once it
  * exists: nonzero while its single grid is on. Other mods declare it weak and

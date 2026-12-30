@@ -41,6 +41,14 @@
  *    is paused (the game takes START only from a human side, 0x8002B838).
  *    The 1 to 0 in the fight looks like a Continue to the Expanded and to
  *    the STAGES row; VS BATTLE SELECT after the fight forgets it.
+ *    CPU VS CPU: a decided round's YOU WIN / YOU LOSE is player 1's
+ *    (local 18, result_side).
+ *  - START on VS BATTLE SELECT (2026-12-29, as Team Battle's Random fill):
+ *    who is not chosen yet is drawn, both while player 1 chooses, player 2
+ *    alone after that, and the fight starts at once (no handicap, no STAGE
+ *    band). Taken as START is let go, so that START + SELECT still leaves;
+ *    not a third costume here (triangle or R1, as in Team Battle). A panel
+ *    or card open keeps its START. See "the random draw".
  *  - The CPU's level: 0x800AE211 (the AI table's stage, 0..9) held at 9 as
  *    Team Battle has it, on GAME OPTION's difficulty (0x800AE208, taken by
  *    the game when the mode starts; the Expanded's extra levels go through
@@ -57,6 +65,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <time.h>
 
 enum { SCREEN = 0x800ae204u, PHASE = 0x800ae224u, PHASE_TIMER = 0x800ae214u, PADS = 0x800a9184u,
        MENU = 4, VS = 1 };
@@ -77,7 +86,7 @@ static int second_pad(void) { return (psx_mod_read_byte(PADS) & 2) != 0; }
 /* ---- the session (PLAYER VS CPU, CPU VS CPU) ---- */
 enum { MODE = 0x800afa88u, BLOCKS = 0x800b8d70u, BLOCK = 172, DONE = 12, VS_SELECT = 10, LOADING = 11, FIGHT = 8,
        AI_STAGE = 0x800ae211u, AI_LEVEL = 9, RECORD = 0x800a9228u, RECORD_SIZE = 0x188c, AI_INPUT = 0xc5,
-       HUMANS = 0x800ae1f8u };
+       HUMANS = 0x800ae1f8u, HUMAN_MASK = 0x800adf10u, ROUND_MARK = 0x46 };
 static struct {
     int on, mode, forced;                /* a session; its choice; the second port taken as connected by us */
     int routing, release;                /* player 1's pad plays player 2; waiting for every button let go */
@@ -89,6 +98,74 @@ static struct {
     uint16_t human[2];                   /* what they were */
     int start;                           /* CVC: player 1's START held */
 } ss;
+
+/* ---- the random draw (START on VS BATTLE SELECT) ----
+ * The game is walked through the choice: cross on each block to be drawn
+ * (state 3, choosing, to 4), then on every block for its handicap (4 to
+ * 12). These presses come after every pad filter (tmst_input_set_last), so
+ * the Skin Selector's panel, the MOVESET card and the STAGE band never see
+ * them. Once a drawn block has chosen, its choice (+56, ID * 4 + costume) is
+ * written over with the fighter drawn, before the press that ends the
+ * block: the game sets the fight up from it, a guest's or DR character's
+ * arena, music and files too (measured, vsplus/r1.py), whatever page the
+ * grid shows. The pool is the Random fill's (the Expanded's
+ * src/tekken3_ttt1_modes.c team_tick): the unlocked stock fighters, Mokujin
+ * once unlocked, every guest and DR character that is not locked, each as
+ * likely as any other; never the other side's fighter. What each wears is
+ * drawn as that fill draws it: the Skin Selector on, among all of the
+ * fighter's rows (tmst_skins_fill), else the Expanded's draw; a native's
+ * moves too (tekken3_native_moves_assign). The stage is drawn as the fight is
+ * set up (tmst_tekken2_stages.c vsplus_stage, from tmst_vsplus_random_stage),
+ * its arena and piece held until the fight here.
+ * TMST_VSPLUS_RANDOM="24,14" (tests): these IDs. */
+extern const char *tekken3_native_moves_assign(unsigned slot, unsigned id, unsigned toss) __attribute__((weak));
+extern unsigned tekken3_native_moves_choices(unsigned id) __attribute__((weak));
+extern int tekken3_guest_id(const char *key) __attribute__((weak));
+extern const char *tekken3_guest_key(unsigned id) __attribute__((weak));
+extern unsigned tekken3_ttt1_grid_character(unsigned cell) __attribute__((weak));
+enum { UNLOCKED = 0x80097ef0u, STOCK_POOL = 0x1f7fffu | 1u << 15, ABSENT = 22, GUEST_FIRST = 23, ID_END = 64,
+       NATIVES = 21, ARENA = 0x800adc84u, ARENA_COPY = 0x800afaa2u, MUSIC = 0x800add08u, MUSIC_COPY = 0x800afaa3u,
+       CHOOSING = 3, TOOK = 4, B_X = 8, B_Y = 12, B_CHOICE = 56, PAGE_CELLS = 21, L3 = 0x0002,
+       PRESS_POLLS = 3, STEP_POLLS = 8, DRAW_FRAMES = 600 };
+enum { R_IDLE, R_PROBE, R_ARMED, R_PASS, R_DRIVE };
+static struct {
+    int state, slot, clear;              /* START's; the block it was pressed for; no panel or card took the probe */
+    int draw[2];                         /* the ID * 4 + costume drawn for each block, -1 its own choice */
+    int polls[2];                        /* the presses' beat, each block's */
+    unsigned since;                      /* the frame the walk began */
+} rnd;
+static int stage_drawn;                  /* the fight of this draw: its stage drawn too */
+int tmst_vsplus_random_stage(void) { return on && ss.on && stage_drawn; }
+static int wants_routing(void);
+static int fighter_there(unsigned id) {
+    if (id < ABSENT) return (STOCK_POOL & psx_mod_read_word(UNLOCKED)) >> id & 1;
+    const char *key = id >= GUEST_FIRST && id < ID_END && tekken3_guest_key ? tekken3_guest_key(id) : NULL;
+    return key && tekken3_guest_id && tekken3_guest_id(key) >= 0;
+}
+static uint32_t random_word(void) {
+    static uint32_t s;
+    if (!s) s = (uint32_t)time(NULL) * 2654435761u | 1u;
+    s ^= frame;                          /* the moment START was let go */
+    if (!s) s = 1;
+    s ^= s << 13; s ^= s >> 17; s ^= s << 5;
+    return s;
+}
+static int draw_fighter(int p, int other) {
+    unsigned pool[ID_END], n = 0;
+    const char *e = getenv("TMST_VSPLUS_RANDOM");
+    if (e && p == 1) { e = strchr(e, ','); if (e) e++; }
+    unsigned id = e && *e ? (unsigned)atoi(e) : ID_END;
+    if (!fighter_there(id)) {
+        for (id = 0; id < ID_END; id++) if ((int)id != other && fighter_there(id)) pool[n++] = id;
+        if (!n) return -1;
+        id = pool[random_word() % n];
+    }
+    if (id < NATIVES && tekken3_native_moves_assign && tekken3_native_moves_choices)
+        (void)tekken3_native_moves_assign((unsigned)p, id, (random_word() >> 8) % tekken3_native_moves_choices(id));
+    unsigned costume = tmst_skins_fill((unsigned)p, id, random_word() >> 16 & 1);
+    tmst_log("vs-plus: START draws fighter %u, costume %u for player %d (%u to draw from)", id, costume, p + 1, n);
+    return (int)(id * 4 + costume);
+}
 /* The fight: the AI's sides not human (issue #34); CVC's player 1 human
  * while it pauses. Off: as they were. */
 static int cpu_side(int p) { return p == 1 || ss.mode == CVC; }
@@ -110,7 +187,91 @@ static void humans_back(void) {
     ss.cpu_sides = 0; ss.start = 0;
     tmst_log("vs-plus: the human flags back (%u, %u)", ss.human[0], ss.human[1]);
 }
+/* CVC's result (local 18): the game says YOU WIN when the winner's bit is in
+ * the mask of the human sides (0x8003E170, the announcer 0x8003E060), and
+ * with neither side human (issue #34) it was YOU LOSE whoever won. Player 1's
+ * bit is there while a round is decided (the records' marks, 1 and -1,
+ * differ); 0 otherwise: a draw's scoring reads the mask too (0x8003E678). */
+static void result_side(void) {
+    uint16_t mask = psx_mod_read_half(HUMAN_MASK);
+    uint16_t v = psx_mod_read_half(RECORD + ROUND_MARK) != psx_mod_read_half(RECORD + RECORD_SIZE + ROUND_MARK);
+    if (mask > 1 || mask == v) return;
+    psx_mod_write_half(HUMAN_MASK, v);
+    if (v) tmst_log("vs-plus: the round's result is player 1's");
+}
 static unsigned block_state(int p) { return psx_mod_read_word(BLOCKS + (uint32_t)p * BLOCK) & 0xffffu; }
+static uint32_t block_at(int p) { return BLOCKS + (uint32_t)p * BLOCK; }
+/* The cross takes the cursor's cell: on an empty or locked one, the page's
+ * first that can be chosen. */
+static void cursor_on_someone(int p) {
+    if (!tekken3_ttt1_grid_character) return;
+    unsigned x = psx_mod_read_word(block_at(p) + B_X), y = psx_mod_read_word(block_at(p) + B_Y);
+    if (x < 7 && y < 3 && fighter_there(tekken3_ttt1_grid_character(y * 7 + x))) return;
+    for (unsigned c = 0; c < PAGE_CELLS; c++)
+        if (fighter_there(tekken3_ttt1_grid_character(c))) {
+            psx_mod_write_word(block_at(p) + B_X, c % 7); psx_mod_write_word(block_at(p) + B_Y, c / 7);
+            return;
+        }
+}
+static void draw_begin(void) {
+    int other = -1;
+    memset(&rnd, 0, sizeof rnd);
+    rnd.draw[0] = rnd.draw[1] = -1;
+    for (int p = 0; p < 2; p++) {
+        if (block_state(p) != CHOOSING) { other = (int)(psx_mod_read_word(block_at(p) + B_CHOICE) >> 2); continue; }
+        rnd.draw[p] = draw_fighter(p, other);
+        if (rnd.draw[p] < 0) return;
+        other = rnd.draw[p] >> 2;
+        cursor_on_someone(p);
+    }
+    rnd.state = R_DRIVE; rnd.since = frame; stage_drawn = 1;
+}
+/* What the game reads, after every filter: the walk's presses; START's
+ * probe (L3, which the game does not use): gone when a panel or card has the
+ * pad. */
+static uint16_t last_input(int player, uint16_t buttons) {
+    if (!on || !ss.on || player < 0 || player > 1) return buttons;
+    if (rnd.state == R_PROBE && player == rnd.slot) { rnd.clear = !(buttons & L3); return buttons | L3; }
+    if (rnd.state != R_DRIVE) return buttons;
+    unsigned s = block_state(player);
+    if (psx_mod_read_half(SCREEN) != VS_SELECT || (s != CHOOSING && s != TOOK)) return 0xffff;
+    if (s == TOOK && rnd.draw[player] >= 0) psx_mod_write_word(block_at(player) + B_CHOICE, (uint32_t)rnd.draw[player]);
+    return rnd.polls[player]++ % STEP_POLLS < PRESS_POLLS ? (uint16_t)(0xffffu & ~TMST_PAD_CROSS) : 0xffff;
+}
+/* Player 1's pad on VS BATTLE SELECT, before the routing: START's part. */
+static uint16_t draw_input(uint16_t buttons, uint16_t down) {
+    int start = !(buttons & TMST_PAD_START), select = !(buttons & TMST_PAD_SELECT);
+    if (rnd.state == R_PROBE) rnd.state = rnd.clear ? R_ARMED : R_PASS;   /* a panel's or card's START: its own */
+    else if (rnd.state == R_IDLE && (down & TMST_PAD_START) && !select && !ss.release) {
+        int slot = wants_routing();
+        if (block_state(slot) == CHOOSING) {
+            rnd.state = R_PROBE; rnd.slot = slot; rnd.clear = 0;
+            return (uint16_t)((buttons | TMST_PAD_START) & ~L3);
+        }
+    }
+    if (rnd.state == R_ARMED) {
+        if (select) rnd.state = R_PASS;               /* START + SELECT: the game's way out */
+        else if (!start) { draw_begin(); return 0xffff; }
+        else return 0xffff;
+    }
+    if (rnd.state == R_PASS && !start) rnd.state = R_IDLE;
+    return buttons;
+}
+static void draw_tick(unsigned screen) {
+    int arena = stage_drawn && screen == LOADING ? tmst_stage_forced_arena() : -1, music = arena >= 0 ? tmst_stage_forced_music() : -1;
+    if (screen == VS_SELECT && rnd.state != R_DRIVE) stage_drawn = 0;       /* the next choice: the STAGE line's again */
+    if (arena >= 0 && psx_mod_read_half(ARENA) != (uint16_t)arena) {
+        psx_mod_write_half(ARENA, (uint16_t)arena); psx_mod_write_byte(ARENA_COPY, (uint8_t)arena);
+    }
+    if (music >= 0 && psx_mod_read_half(MUSIC) != (uint16_t)music) {
+        psx_mod_write_half(MUSIC, (uint16_t)music); psx_mod_write_byte(MUSIC_COPY, (uint8_t)music);
+    }
+    if (screen != VS_SELECT || psx_mod_read_word(MODE) != VS) { if (rnd.state) memset(&rnd, 0, sizeof rnd); return; }
+    if (rnd.state == R_DRIVE && frame - rnd.since > DRAW_FRAMES) {
+        tmst_log("vs-plus: the random draw gave up (blocks %u, %u)", block_state(0), block_state(1));
+        memset(&rnd, 0, sizeof rnd);
+    }
+}
 static void session_begin(int mode) {
     ss.on = 1; ss.mode = mode; ss.routing = 0; ss.release = 1;
     ss.ai = psx_mod_read_byte(AI_STAGE);
@@ -125,6 +286,8 @@ static void session_end(void) {
     if (ss.forced) tmst_compat_pad_set(1, 0, 0xffff);
     tmst_log("vs-plus: session over");
     memset(&ss, 0, sizeof ss);
+    memset(&rnd, 0, sizeof rnd);
+    stage_drawn = 0;
     tmst_vsplus_mode = -1;
 }
 /* Player 1's pad plays player 2's block: VS BATTLE SELECT, player 1 done,
@@ -250,6 +413,13 @@ static uint16_t input(int player, uint16_t buttons) {
             if (ss.cpu_sides) humans_take();
             return buttons | (uint16_t)~TMST_PAD_START;
         }
+        if (psx_mod_read_half(SCREEN) == VS_SELECT && psx_mod_read_word(MODE) == VS) {
+            buttons = draw_input(buttons, down);
+            if (rnd.state == R_DRIVE) {               /* the walk: last_input presses for both */
+                ss.p1 = 0xffff; feed_second_port();
+                return 0xffff;
+            }
+        }
         int r = wants_routing();
         if (r != ss.routing) { ss.routing = r; ss.release = 1; tmst_log("vs-plus: player 1's pad %s", r ? "plays player 2" : "its own again"); }
         if (ss.release) {
@@ -295,6 +465,7 @@ static uint16_t input(int player, uint16_t buttons) {
 enum { FONT_PAGE = 832 / 64, FONT_U = 172, GLYPH_W = 14, GLYPH_H = 24, ADVANCE = 13,
        TITLE_CLUT = (505 << 6) | (336 / 16), WHITE_CLUT = (505 << 6) | (352 / 16), OUTLINE = 0x101010 };
 static int glyph(char c) {
+    if (c == '0') c = 'O';             /* the title font has no zero: its O (local 16) */
     if (c >= '1' && c <= '9') return c - '1';
     if (c >= 'A' && c <= 'Z') return 9 + c - 'A';
     return c == '!' ? 35 : -1;
@@ -372,6 +543,7 @@ static void session_tick(void) {
     if (!ss.on) return;
     unsigned screen = psx_mod_read_half(SCREEN);
     if (screen == VS_SELECT) ss.seen_vs = 1;
+    draw_tick(screen);
     if (screen == MENU && ss.seen_vs) { session_end(); return; }
     if (screen != FIGHT) humans_back();
     if (psx_mod_read_word(MODE) != VS) return;
@@ -380,6 +552,7 @@ static void session_tick(void) {
         psx_mod_write_byte(RECORD + RECORD_SIZE + AI_INPUT, 1);
         if (ss.mode == CVC) psx_mod_write_byte(RECORD + AI_INPUT, 1);
         humans_take();
+        if (ss.mode == CVC) result_side();
     }
     if (screen == VS_SELECT) { tmst_overlay_show_prims(); ss.shown = 1; }
     else if (ss.shown) { ss.shown = 0; if (!tmst_overlay_visible()) tmst_overlay_hide(); }
@@ -422,6 +595,7 @@ static void activate(void) {
     if (!on) return;
     tmst_menu_native_row(VS, "VS MODE PLUS");
     tmst_input_add_filter_at(input, TMST_INPUT_ORDER_ROUTING);   /* before the Skin Selector: it sees each slot's own pad */
+    tmst_input_set_last(last_input);
     tmst_overlay_set_prims(prims);
     tmst_overlay_set_visitor(visitor);
     tmst_overlay_prepare();

@@ -17,6 +17,8 @@
  *   costume native <key> <who> <models> <third> | costume guest <key> <have>
  *                                       "<variant> <costume>" (key 0 square .. 4 R1; models: a mask of the variants)
  *   boss-costume <t> <key...>           "<key> <cat> <number>" per key, "<key> -" none
+ *   costume-row <cat> <number> <who> <guest> <have>   "<variant> <costume> <ps1>" (have: the models or the guest's files)
+ *   own-music <rival> <kind> <stage>    "<cat>/<console> <cat>/<arcade>"
  *   intro-path <who> <variant> <costume> <ps1> <path...>   the file handed over per path, "-" as it is */
 #include "tmst_bracket.h"
 #include "tmst_tournament_pools.h"
@@ -54,7 +56,21 @@ static int story_chars(const char *text, void *ctx) {
 }
 
 static int costume_has(unsigned v, void *ctx) { return *(unsigned *)ctx >> v & 1; }
+static int row_has(unsigned v, void *ctx) { return *(unsigned *)ctx >> v & 1; }
 int main(int argc, char **argv) {
+    if (argc == 7 && !strcmp(argv[1], "costume-row")) {
+        unsigned have = (unsigned)atoi(argv[6]);
+        TmstCostume c = tmst_costume_row(atoi(argv[2]), atoi(argv[3]), argv[4], atoi(argv[5]), row_has, &have, have);
+        printf("%d %u %d\n", c.variant, c.costume, c.ps1);
+        return 0;
+    }
+    if (argc == 5 && !strcmp(argv[1], "own-music")) {
+        for (int arcade = 0; arcade < 2; arcade++) {
+            const char *cat, *m = tmst_stage_own_music(argv[2], atoi(argv[3]), atoi(argv[4]), arcade, &cat);
+            printf("%s/%s%c", cat ? cat : "-", m ? m : "-", arcade ? '\n' : ' ');
+        }
+        return 0;
+    }
     if (argc >= 2 && !strcmp(argv[1], "pools")) {
         for (int t = 0; t < TMST_TOURNEYS; t++) {
             const TmstTourney *d = tmst_tourney(t);

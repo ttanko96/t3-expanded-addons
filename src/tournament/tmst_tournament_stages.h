@@ -2,7 +2,7 @@
  * (the CPU's: its home, as in Arcade; the user's lists, 2026-11-06).
  *
  * T1 and T2: a Tekken 2 stage (0..22, src/tekken2/tmst_tekken2_stages.c's
- * order; T1 with Tekken 1 Content's Stages a Tekken 1 stage drawn for each
+ * order; T1 with Tekken 1 Stages on a Tekken 1 stage drawn for each
  * match, tmst_t1_tourney_stage, these Tekken 2 ones without it). T3: a
  * Tekken 3 arena (0..14). TTT: a Tekken Tag stage (0..14, the Expanded's TTT
  * Stages numbering). Free: none, the system's settings decide. Whether the
@@ -15,7 +15,8 @@
 extern "C" {
 #endif
 
-enum { TMST_TSTAGE_NONE, TMST_TSTAGE_T2, TMST_TSTAGE_T3, TMST_TSTAGE_TTT, TMST_TSTAGE_T1 };
+enum { TMST_TSTAGE_NONE, TMST_TSTAGE_T2, TMST_TSTAGE_T3, TMST_TSTAGE_TTT, TMST_TSTAGE_T1,
+       TMST_TSTAGE_BONUS /* the Challenge's only: 0 Takkle Town's, 1 Marshall's Dojo, 2 Colosseum Ruins, 3 Mountain Training Grounds */ };
 enum { TMST_T1_STAGES = 11 };
 
 /* The kind of tournament t's stage against `key` (TMST_TSTAGE_*), its number
@@ -42,6 +43,10 @@ int tmst_t1_tourney_stage(const char *key, int drawn, int *stage);
  * piece ("t2-arcade", "ttt-arcade"); T3 still the Console's XA, which the
  * game side turns into its Arcade piece by the game's own music table. */
 const char *tmst_tourney_music(int t, const char *key, int kind, int stage, int arcade, const char **cat);
+/* A stage's own piece (the Challenge's Missions). Tekken 3's arenas have
+ * several owners: the rival's own theme there, for one without a theme the
+ * arena's first owner's. */
+const char *tmst_stage_own_music(const char *rival, int kind, int stage, int arcade, const char **cat);
 /* A Tekken 2 stage's piece (0..22: its owner's theme), Console or Arcade;
  * the tournaments' and the STAGE line's (src/tekken2/tmst_tekken2_stages.c). */
 const char *tmst_t2_stage_music(int stage, int arcade);

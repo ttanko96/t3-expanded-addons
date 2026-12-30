@@ -10,6 +10,8 @@
 
 extern const char *tekken3_ttt1_asset_root(void) __attribute__((weak));
 extern const char *tekken3_guest_key(unsigned id) __attribute__((weak));
+extern int tekken3_ttt1_native_model_wanted(unsigned player, unsigned *variant) __attribute__((weak));
+#define LOADING_FIGHTERS 0x800ADD5Cu     /* u16 a side: the fighter whose files are loaded */
 
 enum { NATIVES = 21, VARIANTS = 8, FIRST_GUEST = 23, GUESTS = 32 };
 /* The Expanded's names of its natives' TTT1 files (src/tekken3_ttt1_mod.c
@@ -125,6 +127,13 @@ static int costume_of(const Fighter *f, unsigned v) {
 int tmst_legacy_of_variant(unsigned id, unsigned v) {
     if (v < TMST_LEGACY_FIRST_VARIANT || !tmst_legacy_on()) return 0;
     return costume_of(fighter(id), v);
+}
+
+int tmst_legacy_worn(unsigned p, unsigned id) {
+    unsigned v = 0;
+    if (p > 1 || !tekken3_ttt1_native_model_wanted || psx_mod_read_half(LOADING_FIGHTERS + 2u * p) != id ||
+        tekken3_ttt1_native_model_wanted(p, &v) < 0) return 0;
+    return tmst_legacy_of_variant(id, v);
 }
 
 /* <...>/<Name>-Native-TTT1-arcade-P<6..8>.<ext> (a native's), <...>/<Name>-TTT1-arcade-

@@ -751,7 +751,7 @@ def bolt_skies(cfg: dict, pic: np.ndarray, fb, vr: Vram) -> list:
     of the flashes shows): every cell its own picture with a brighter
     palette, the clouds lit most ("lit" [top, horizon] gain, the "horizon"
     row), the cells a bolt crosses drawn anew with it (a jagged white
-    stroke, forked, a glow round it). Returns (desc, cluts) per variant, as
+    stroke, forked, a glow round it; "smooth": without steps). Returns (desc, cluts) per variant, as
     FARV wants them."""
     spec = cfg['lightning']
     rows, cols = pic.shape[0] // 64, pic.shape[1] // 64
@@ -781,6 +781,11 @@ def bolt_skies(cfg: dict, pic: np.ndarray, fb, vr: Vram) -> list:
         for y in range(foot // 2, int(foot * 0.8)):
             if y % 7 == 0: fx += rnd.normal(5, 3)
             fork.append((fx, y))
+        if spec.get('smooth'):          # its corners joined by straight lines, not steps
+            for pts, every in ((path, 9), (fork, 7)):
+                knots = [(px, py) for px, py in pts if py % every == 0]
+                if knots:
+                    pts[:] = [(float(np.interp(py, [k[1] for k in knots], [k[0] for k in knots])), py) for _, py in pts]
         img = lit.copy()
         glow = np.zeros(pic.shape[:2])
         for pts, w in ((path, 1.0), (fork, 0.6)):
@@ -8066,8 +8071,14 @@ def scenery(cfg: dict, tex: dict, tile_size: int, flip: bool) -> tuple[decode.Ge
         faces += loose_bone(b, light, rnd)
     for a in spec.get('ammonites', []):
         faces += ammonite(a, light)
-    geo =decode.Geometry(tile_size)
-    slots = decode.Arcade.slot_table()
+    return tile_faces(faces, tex, tile_size, flip, perch)
+
+
+def tile_faces(faces, tex, tile_size, flip=False, perch=None, slots=None):
+    """Bucket textured quads by midpoint and emit the arcade tile grid."""
+    geo = decode.Geometry(tile_size)
+    if slots is None:
+        slots = decode.Arcade.slot_table()
     tiles = {i: [] for i in range(256)}
     dropped = 0
     def tile_of(f):

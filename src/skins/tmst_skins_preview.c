@@ -9,15 +9,16 @@
 #include <string.h>
 
 enum { VW = 1024, VH = 512, SLOTS = 128, MAX_ROWS = 32, MAX_LIST = 256, MAX_TAIL = 256, MAX_OFFS = 5 * MAX_ROWS + 1,
-       MAX_TRIS = 512, BAND_X = 384, PAL_Y = 504 };
+       MAX_TRIS = 512, BONES = 6, BAND_X = 384, PAL_Y = 504 };
 
 typedef struct { float R[9], T[3]; int done; } Xf;
 struct TmstModel {
     uint8_t *m; size_t n; int rows;
     int hand[2];                         /* each hand's step, 0 open .. 3 fist (tmst_model_set_hands) */
-    int swings[4]; int16_t acc[4][12];   /* bones 18..21's springs (.acc), tmst_model_set_springs */
-    int acc_started[4], tip_started[4];
-    Xf acc_last[4]; float acc_tip[4][3]; /* each spring's last world transform and smoothed tip */
+    int swings[BONES]; int16_t acc[BONES][12];   /* bones 18..23's springs (.acc), tmst_model_set_springs */
+    int own_parent[2];                   /* the bones 22 and 23 hang from (rows 25, 26 on their own bone, B199) */
+    int acc_started[BONES], tip_started[BONES];
+    Xf acc_last[BONES]; float acc_tip[BONES][3]; /* each spring's last world transform and smoothed tip */
     uint32_t offs[MAX_OFFS]; int noffs;
     uint16_t *vram;
     float cx, cy, cz, sx, sy;            /* the frame: the centre, the spans with a margin */
@@ -26,6 +27,7 @@ struct TmstModel {
     TmstSkin *skin;                      /* an Expanded skin over its textures (tmst_model_set_skin), borrowed */
     int skinned;                         /* the triangles the skin textured, the last drawing */
     int t3;                              /* posed by its own Tekken 3 stance (tmst_model_frame_t3) */
+    int own_t3;                          /* a Tekken 3 model of its own, in whatever stance (tmst_model_frame's native) */
     int t3_slot;                         /* its slot in the game's tables (ID * 2 + costume), -1 none */
 };
 /* An Expanded skin pack (F5): its tiles (mapping.bin) and its atlas (<name>.rgba). */
@@ -154,6 +156,11 @@ static int row_parent(int r) {
     return r >= 1 && r < 20 && r != 2 && r != 4 ? parent[r] : -1;
 }
 static int part_of(int r) { for (int i = 0; i < 22; i++) if (P2R[i] == r) return i; return -1; }
+/* The row a bone's transform is on: the parts', and 22 and 23 the rows 25 and 26. */
+static int row_of_bone(int b) {
+    for (int i = 0; i < 22; i++) if (PART_BONE[i] == b) return P2R[i];
+    return b == 22 || b == 23 ? b + 3 : -1;
+}
 static int32_t m12(int32_t a, int32_t b) { return (a * b) >> 12; }
 static const uint8_t *g_sine;            /* the game's table, for world()'s rows */
 static TmstModel *g_model;               /* the model whose springs world() moves */
@@ -259,8 +266,11 @@ static void transform(const TmstModel *m, Xf *X, const float loc[18][9], int r) 
     } else if (r == 2 || r == 4 || r == 20) {
         int from = r == 2 ? 1 : r == 4 ? 3 : 19;
         transform(m, X, loc, from); X[r] = X[from];
-    } else if (r >= 21 && r <= 24 && pp < 22) {          /* an accessory on its part, at its rest angle */
-        int from = P2R[pp]; float rest[9];
+    } else if ((r >= 21 && r <= 24 && pp < 22) || ((r == 25 || r == 26) && m->swings[r - 21])) {
+        /* An accessory on its part, at its rest angle. Rows 25 and 26 the same where the arcade
+         * swings them (the import's version 32, B199): on their own bone, under the one the .acc
+         * names; their word 6 is only the part they are drawn after. */
+        int from = r >= 25 ? row_of_bone(m->own_parent[r - 25]) : P2R[pp]; float rest[9];
         transform(m, X, loc, from);
         uint16_t ang[3] = {(uint16_t)word(m, r, 7), (uint16_t)word(m, r, 8), (uint16_t)word(m, r, 9)};
         rotation(g_sine, ang, 0, rest);
@@ -454,6 +464,11 @@ static int draw_order(const TmstModel *m, int *order) {
     }
     return n;
 }
+/* Whether three corners face the camera, as the game's NCLIP tells (the picture's y down). */
+static int faces(const TmstModel *m, const float *a, const float *b, const float *c) {
+    float ax = a[0] * m->yaw_c + a[2] * m->yaw_s, bx = b[0] * m->yaw_c + b[2] * m->yaw_s, cx = c[0] * m->yaw_c + c[2] * m->yaw_s;
+    return (bx - ax) * (c[1] - a[1]) - (cx - ax) * (b[1] - a[1]) > 0;
+}
 /* The prims of row r (blocks b and c), each triangle with its slots in buf. */
 static void row_prims(Pass *ps, int r, const Pt *buf) {
     const TmstModel *m = ps->m;
@@ -480,6 +495,14 @@ static void row_prims(Pass *ps, int r, const Pt *buf) {
             uint32_t w = u32(b + p);
             int vs[4] = {(int)(((w >> 0) & 0x1fc) / 4), (int)(((w >> 7) & 0x1fc) / 4), (int)(((w >> 14) & 0x1fc) / 4),
                          (int)(((w >> 23) & 0x1fc) / 4)};
+            /* The polygons turned away are left out, as the body renderer does (0x80036CAC; L22: Feng's
+             * apron is two sheets in one plane, its cloth and its lining, and they flickered). Bit 24
+             * of a triangle's first word, of a quad's second: drawn from both sides. A quad goes by its
+             * corners 0, 1, 3, a bent one's half by its own (the Expanded's src/tekken3_bent_quads.c).
+             * Not a Tekken 3 model of its own: Dr. B's second costume opens at the neck. */
+            int both = ps->bbox || m->own_t3 || (u32(b + p + (nv == 4 ? 4 : 0)) >> 24 & 1);
+            if (!both && nv == 4 && vs[0] < SLOTS && vs[1] < SLOTS && vs[3] < SLOTS && buf[vs[0]].ok && buf[vs[1]].ok && buf[vs[3]].ok)
+                both = faces(m, buf[vs[0]].v, buf[vs[1]].v, buf[vs[3]].v);
             int mat = -1; uint8_t uv[4][2] = {{0}}; int has = 0;
             if (cp && i < cn && cp + 1 + nv <= cend) {
                 unsigned mi = cp[0];
@@ -501,7 +524,7 @@ static void row_prims(Pass *ps, int r, const Pt *buf) {
                     memcpy(t.p[q], buf[s].v, sizeof t.p[q]);
                     t.uv[q][0] = uv[tri_of[h][q]][0]; t.uv[q][1] = uv[tri_of[h][q]][1];
                 }
-                if (!ok) continue;
+                if (!ok || (!both && !faces(m, t.p[0], t.p[1], t.p[2]))) continue;
                 t.mat = mat; t.has_uv = has;
                 draw_tri(ps, &t);
             }
@@ -595,11 +618,18 @@ void tmst_model_set_hands(TmstModel *m, int first, int second) {
 int tmst_model_set_springs(TmstModel *m, const uint8_t *acc, size_t size) {
     if (!m) return 0;
     memset(m->swings, 0, sizeof m->swings);
-    if (!acc || size < 8 + 4 * 28 || memcmp(acc, "ACC1", 4) || u16(acc + 4) != 4 || u16(acc + 6) != 28) return 0;
-    int n = 0;
-    for (int i = 0; i < 4; i++) {
+    if (!acc || size < 8 || memcmp(acc, "ACC1", 4) || u16(acc + 6) != 28) return 0;
+    int n = 0, count = u16(acc + 4);             /* 4, or 6 with the bones 22 and 23 (B199) */
+    if ((count != 4 && count != 6) || size < 8 + (size_t)count * 28) return 0;
+    if (count == 6 && size < 8 + 6 * 28 + 2) count = 4;      /* no parents: 22 and 23 stay on their host */
+    for (int i = 0; i < count; i++) {
         const uint8_t *e = acc + 8 + i * 28;
         if (u16(e) == 0xffff) continue;
+        if (i >= 4) {
+            int parent = acc[8 + 6 * 28 + i - 4];
+            if (parent >= 18 + i || row_of_bone(parent) < 0) continue;     /* posed after it, or none */
+            m->own_parent[i - 4] = parent;
+        }
         m->swings[i] = 1; n++;
         for (int k = 0; k < 12; k++) m->acc[i][k] = s16(e + 4 + k * 2);
         m->acc_started[i] = 0;
@@ -638,6 +668,7 @@ int tmst_model_set_t3_springs(TmstModel *m, const int16_t blocks[4][8], unsigned
     if (!m) return 0;
     int n = 0;
     m->t3_slot = slot;
+    memset(m->swings, 0, sizeof m->swings);
     for (int i = 0; i < 4; i++) {
         int r = 21 + i;
         m->swings[i] = (mask >> i & 1) && r < m->rows && (word(m, r, 6) & 0xff) < 22 && word(m, r, 1) > 2;
@@ -657,7 +688,7 @@ void tmst_model_free(TmstModel *m) {
 void tmst_model_frame_t3(TmstModel *m, const TmstT3Pose *pose, const uint8_t *sine, float yaw) {
     if (!pose || !m) return;
     m->t3 = 1;
-    for (int i = 0; i < 4; i++) m->acc_started[i] = 0;
+    for (int i = 0; i < BONES; i++) m->acc_started[i] = 0;
     g_t3 = pose;
     tmst_model_frame(m, NULL, 1, sine, yaw);
     g_t3 = NULL;
@@ -673,11 +704,12 @@ int tmst_model_render_t3(const TmstModel *m, const TmstT3Pose *pose, const uint8
 void tmst_model_frame(TmstModel *m, const uint16_t *pose, int native, const uint8_t *sine, float yaw) {
     if (!m || (!pose && !g_t3) || !sine) return;
     m->yaw_c = cosf(yaw); m->yaw_s = sinf(yaw);
+    m->own_t3 = native;
     static Xf X[MAX_ROWS];
     Pass ps; memset(&ps, 0, sizeof ps);
     ps.m = m; ps.bbox = 1;
     for (int i = 0; i < 3; i++) { ps.minv[i] = 1e30f; ps.maxv[i] = -1e30f; }
-    for (int i = 0; i < 4; i++) m->acc_started[i] = 0;
+    for (int i = 0; i < BONES; i++) m->acc_started[i] = 0;
     for (int f = 0; f < 90; f++) world(m, pose, native, sine, X);     /* the springs settle */
     assemble(&ps, X);
     if (ps.minv[0] > ps.maxv[0]) return;

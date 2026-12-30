@@ -1,4 +1,5 @@
 *.cmd text eol=crlf
 *.t2p binary
+*.t3p binary
 *.sh text eol=lf
 *.command text eol=lf

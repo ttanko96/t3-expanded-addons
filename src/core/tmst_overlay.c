@@ -45,6 +45,8 @@ static int cut_tail;
 void tmst_overlay_cut_tail(int on) { cut_tail = on != 0; }
 
 static uint32_t packet;                 /* guest address of our chain's first node */
+enum { GAME_BYTES = 81920 };            /* some 1500 letters or bands (the Jukebox's list) */
+static uint32_t game_packet;            /* the chain's nodes of tmst_prim_as_game */
 static uint32_t backdrop_node;          /* our node linked after the ordering table's first entry */
 static int backdrop_on;
 static uint32_t backdrop_bgr;
@@ -96,6 +98,7 @@ static void vram_up(const char *what, int x, int y, int w, int h, const uint16_t
  * refused as the roster's are; on the screens that borrow, the picture
  * covers what the HUD draws, and the HUD writes its cells again once the
  * picture is gone (what the area held is given back as well). */
+extern void tmst_tekken2_high_vram_written(int x, int y, int w, int h) __attribute__((weak));   /* src/tekken2/tmst_tekken2_extras.c */
 int __real_psx_mod_gpu_high_vram_upload(int x, int y, int w, int h, const uint16_t *pixels);
 int __wrap_psx_mod_gpu_high_vram_upload(int x, int y, int w, int h, const uint16_t *pixels) {
     if (!own_upload && held_n) {
@@ -111,11 +114,13 @@ int __wrap_psx_mod_gpu_high_vram_upload(int x, int y, int w, int h, const uint16
                 return 0;
             }
     }
+    if (!own_upload && tmst_tekken2_high_vram_written) tmst_tekken2_high_vram_written(x, y, w, h);
     return __real_psx_mod_gpu_high_vram_upload(x, y, w, h, pixels);
 }
 /* What the area held before our picture: one rectangle per band (bands
  * below), one after the other in `kept`; kept_w nonzero while any is kept. */
 static int kept_w, kept_n;
+static unsigned kept_generation;        /* the stage engine's, as they were kept */
 static struct { int x, y, w, h; } kept_r[4];
 static unsigned frame, linked_frame = ~0u, uploaded_frame;
 enum { MAX_CLIENTS = 6 };
@@ -156,6 +161,7 @@ static int setup(void) {
     }
     psx_mod_write_word(packet, 0x00FFFFFFu);    /* empty, end of list */
     backdrop_node = psx_mod_alloc_gpu_dma_memory(16, 16);
+    game_packet = psx_mod_alloc_gpu_dma_memory(GAME_BYTES, 16);
     ready = 1;
     return 1;
 }
@@ -169,7 +175,11 @@ static uint16_t texel(uint32_t argb) {
     return c ? c : 0x0421u;                     /* opaque; black must not read as see-through */
 }
 
+/* Never over a stage loaded since: what was kept is the last one's then (a
+ * fight's first frames still have the last fight's pack; the Challenge's HUD,
+ * moved out of the new one's way, broke its floor). */
 static void give_back(void) {
+    if (kept_generation != tmst_compat_high_vram_generation()) kept_w = kept_n = 0;
     if (!kept_w) return;
     const uint16_t *at = kept;
     for (int i = 0; i < kept_n; i++) {
@@ -273,6 +283,7 @@ static void keep(void) {
         at += (size_t)pw * (size_t)b[i][3]; kept_n = i + 1;
     }
     kept_w = kept_n > 0;
+    kept_generation = tmst_compat_high_vram_generation();
 }
 static void upload_picture(void) {
     int b[4][4], n = bands(b);
@@ -296,9 +307,25 @@ static void borrow_place(int w, int h, int *bx, int *by) {
 }
 int tmst_overlay_picture_contested(void) { return shown && (show_flags & TMST_OVERLAY_BORROW) && borrow_contested; }
 
+static TmstOverlayPiece piece[6];       /* tmst_overlay_pieces */
+static int piece_n;
+void tmst_overlay_pieces(const TmstOverlayPiece *p, int n) {
+    piece_n = pw <= TILE && ph <= TILE && !split && n <= 6 ? n : 0;
+    if (piece_n) memcpy(piece, p, (size_t)n * sizeof *p);
+}
+/* The picture's last raw_h rows (of ph): tmst_overlay_show_lettered's. */
+static int raw_h;
+static TmstOverlayOver over_picture;
+void tmst_overlay_raw_at(int *x, int *y) { *x = vx; *y = vy - 512 + ph - raw_h; }
 int tmst_overlay_show_scaled(const uint32_t *argb, int w, int h, int x, int y, int dw, int dh, unsigned flags) {
-    if (!argb || w <= 0 || h <= 0 || dw <= 0 || dh <= 0 || w > TMST_OVERLAY_MAX_W || h > TMST_OVERLAY_MAX_H || !setup())
+    return tmst_overlay_show_lettered(argb, w, h, x, y, dw, dh, flags, NULL, 0, NULL);
+}
+int tmst_overlay_show_lettered(const uint32_t *argb, int w, int h, int x, int y, int dw, int dh, unsigned flags,
+                               const uint16_t *raw, int rows, TmstOverlayOver over) {
+    if (!raw || rows < 0) { raw = NULL; rows = 0; }
+    if (!argb || w <= 0 || h <= 0 || dw <= 0 || dh <= 0 || w > TMST_OVERLAY_MAX_W || h + rows > TMST_OVERLAY_MAX_H || !setup())
         return 0;
+    if (raw) flags &= ~(unsigned)TMST_OVERLAY_ROOM_FOR_HD;
     /* Room for the roster's HD faces: narrowed (each texel the average of
      * the source's under it, colours weighted by their alpha) and split. */
     const SplitLayout *want_lay = !tmst_compat_arcade_hud() ? (tmst_compat_stock_hd() ? &split_151 : &split_150) :
@@ -330,7 +357,9 @@ int tmst_overlay_show_scaled(const uint32_t *argb, int w, int h, int x, int y, i
         }
         argb = narrow; w = rw;
     }
-    int changed = w != pw || h != ph || want_split != split || (want_split && want_lay != lay);
+    int seen = h;
+    h += rows;                                  /* the place holds both */
+    int changed = w != pw || h != ph || rows != raw_h || want_split != split || (want_split && want_lay != lay);
     if (changed && kept_w) give_back_later();  /* a new size: a new area, at its first place */
     split = want_split;
     if (split) {
@@ -347,11 +376,12 @@ int tmst_overlay_show_scaled(const uint32_t *argb, int w, int h, int x, int y, i
     for (int row = 0; row < h; row++) {
         uint16_t *line = pixels + row * w;
         for (int col = 0; col < w; col++) {
-            uint16_t t = texel(argb[row * w + col]);
+            uint16_t t = row < seen ? texel(argb[row * w + col]) : raw[(row - seen) * w + col];
             if (line[col] != t) { line[col] = t; changed = 1; }
         }
     }
-    pw = w; ph = h; sx = x; sy = y; sw = dw; sh = dh; shown = 1; show_flags = flags;
+    pw = w; ph = h; sx = x; sy = y; sw = dw; sh = dh; shown = 1; show_flags = flags; piece_n = 0;
+    raw_h = rows; over_picture = over;
     if (changed) dirty = 1;
     return 1;
 }
@@ -404,9 +434,23 @@ int tmst_overlay_visible(void) { return shown; }
 static int drawing(void) { return shown || prims_shown; }
 
 /* ---- the chain's builder ---- */
-struct TmstPrims { uint32_t head, at, end; unsigned words; };
-static void prims_begin_at(TmstPrims *k, uint32_t buf, uint32_t bytes) { k->head = buf; k->at = buf + 4; k->end = buf + bytes; k->words = 0; }
-static void prims_begin(TmstPrims *k) { prims_begin_at(k, packet, BUF_BYTES); }
+/* `other_at`, `other_end`: the packets not being written, ours or (while
+ * as_game) the main ones (tmst_prim_as_game). */
+struct TmstPrims { uint32_t head, at, end; unsigned words; uint32_t other_at, other_end; int as_game; };
+static void prims_begin_at(TmstPrims *k, uint32_t buf, uint32_t bytes) { k->head = buf; k->at = buf + 4; k->end = buf + bytes; k->words = 0; k->other_at = k->other_end = 0; k->as_game = 0; }
+static void prims_begin(TmstPrims *k) {
+    prims_begin_at(k, packet, BUF_BYTES);
+    k->other_at = game_packet; k->other_end = game_packet ? game_packet + GAME_BYTES : 0;
+}
+/* The runtime reads our packets as the upper half's (high_vram_source) and
+ * draws none of its substitutes there; these are memory it was not told of. */
+void tmst_prim_as_game(TmstPrims *k, int on) {
+    if (on == k->as_game || !k->other_at || k->other_at + 8 > k->other_end) return;
+    uint32_t at = k->at, end = k->end;
+    psx_mod_write_word(k->head, (uint32_t)k->words << 24 | (k->other_at & 0x00FFFFFFu));
+    k->head = k->other_at; k->at = k->head + 4; k->end = k->other_end; k->words = 0;
+    k->other_at = at; k->other_end = end; k->as_game = on;
+}
 void tmst_prim_room(TmstPrims *k, unsigned n) {
     if (k->words + n <= NODE_MAX || k->at + 4 + n * 4 > k->end) return;
     psx_mod_write_word(k->head, (uint32_t)k->words << 24 | (k->at & 0x00FFFFFFu));
@@ -484,7 +528,8 @@ static void build_atlas(void) {
     atlas_built = 1;
 }
 static void atlas_give_back(void) {
-    if (atlas_x >= 0 && atlas_has_kept) vram_up("font back", atlas_x, atlas_y, ATLAS_W, ATLAS_H, atlas_kept);
+    if (atlas_x >= 0 && atlas_has_kept && atlas_generation == tmst_compat_high_vram_generation())   /* as give_back() */
+        vram_up("font back", atlas_x, atlas_y, ATLAS_W, ATLAS_H, atlas_kept);
     atlas_x = -1; atlas_has_kept = 0; atlas_dirty = 1;
 }
 /* roster: the TTT1 roster's HD tiles' fixed places allowed too (atlas_roster);
@@ -604,7 +649,8 @@ static unsigned sheet_generation, sheet_frame;
 int tmst_overlay_set_sheet(const uint32_t *argb, int w, int h) {
     if (!argb || w <= 0 || h <= 0 || w > SHEET_MAX_W || h > SHEET_MAX_H) return 0;
     if (w != sheet_w || h != sheet_h) {
-        if (sheet_x >= 0 && sheet_has_kept) vram_up("image back", sheet_x, sheet_y, sheet_w, sheet_h, sheet_kept);
+        if (sheet_x >= 0 && sheet_has_kept && sheet_generation == tmst_compat_high_vram_generation())
+            vram_up("image back", sheet_x, sheet_y, sheet_w, sheet_h, sheet_kept);
         sheet_x = -1; sheet_has_kept = 0;
     }
     for (int i = 0; i < w * h; i++) sheet[i] = texel(argb[i]);
@@ -612,7 +658,8 @@ int tmst_overlay_set_sheet(const uint32_t *argb, int w, int h) {
     return 1;
 }
 static void sheet_give_back(void) {
-    if (sheet_x >= 0 && sheet_has_kept) vram_up("image back", sheet_x, sheet_y, sheet_w, sheet_h, sheet_kept);
+    if (sheet_x >= 0 && sheet_has_kept && sheet_generation == tmst_compat_high_vram_generation())
+        vram_up("image back", sheet_x, sheet_y, sheet_w, sheet_h, sheet_kept);
     sheet_x = -1; sheet_has_kept = 0; sheet_dirty = 1;
 }
 static int sheet_fits(int x, int y) {
@@ -732,10 +779,26 @@ void tmst_prim_screen_copy(TmstPrims *k, int x, int y, int w, int h, int dx, int
  * textured quads (each names its page). Raw texture, the half see-through
  * texels blended. */
 static void picture_prims(TmstPrims *k) {
-    int one = sw == pw && sh == ph;
+    if (piece_n) {
+        uint32_t tpage = (uint32_t)vx / 64u | ((uint32_t)(vy - 512) / 256u & 1u) << 4 | 2u << 7 | 1u << 11;
+        for (int i = 0; i < piece_n; i++) {
+            const TmstOverlayPiece *p = &piece[i];
+            uint32_t u0 = (uint32_t)p->u, v0 = (uint32_t)(vy - 512) % 256u + (uint32_t)p->v, u1 = u0 + (uint32_t)p->w, v1 = v0 + (uint32_t)p->h;
+            if (u1 > 255) u1 = 255;
+            if (v1 > 255) v1 = 255;
+            tmst_prim_room(k, 9);
+            tmst_prim_word(k, 0x2E808080u);                           /* as the scaled picture's */
+            tmst_prim_word(k, tmst_xy(p->x, p->y));                 tmst_prim_word(k, u0 | v0 << 8);
+            tmst_prim_word(k, tmst_xy(p->x + p->dw, p->y));         tmst_prim_word(k, u1 | v0 << 8 | tpage << 16);
+            tmst_prim_word(k, tmst_xy(p->x, p->y + p->dh));         tmst_prim_word(k, u0 | v1 << 8);
+            tmst_prim_word(k, tmst_xy(p->x + p->dw, p->y + p->dh)); tmst_prim_word(k, u1 | v1 << 8);
+        }
+        return;
+    }
+    int seen = ph - raw_h, one = sw == pw && sh == seen;
     int b[4][4], n = 0;
     if (split) n = bands(b);
-    else for (; n * TILE < ph; n++) { b[n][0] = vx; b[n][1] = vy + n * TILE; b[n][2] = n * TILE; b[n][3] = ph - n * TILE < TILE ? ph - n * TILE : TILE; }
+    else for (; n * TILE < seen; n++) { b[n][0] = vx; b[n][1] = vy + n * TILE; b[n][2] = n * TILE; b[n][3] = seen - n * TILE < TILE ? seen - n * TILE : TILE; }
     for (int i = 0; i < n; i++)
         for (int tx = 0; tx * TILE < pw; tx++) {
             int w = pw - tx * TILE < TILE ? pw - tx * TILE : TILE;
@@ -757,7 +820,7 @@ static void picture_prims(TmstPrims *k) {
                 tmst_prim_word(k, (uint32_t)h << 16 | (uint32_t)w);
             } else {
                 int x0 = sx + tx * TILE * sw / pw, x1 = sx + (tx * TILE + w) * sw / pw;
-                int y0 = sy + row0 * sh / ph, y1 = sy + (row0 + h) * sh / ph;
+                int y0 = sy + row0 * sh / seen, y1 = sy + (row0 + h) * sh / seen;
                 uint32_t u1 = (uint32_t)(w > 255 ? 255 : w), v1 = v0 + (uint32_t)h > 255 ? 255 : v0 + (uint32_t)h;
                 tmst_prim_room(k, 9);
                 tmst_prim_word(k, 0x2E808080u);                       /* textured quad (x 1.0), half see-through texels */
@@ -772,16 +835,30 @@ static void picture_prims(TmstPrims *k) {
 /* A place the stage engine leaves free for the picture, from its first
  * (x 0) on: the area moves there (what the old one held given back). 0 when
  * there is none. */
-static int find_place(void) {
-    for (int y = ph <= TILE ? 1024 - TILE : 512; y >= 512; y -= TILE) {
-        for (int x = 0; x + pw <= 1024; x += 64) {
-            if (tmst_compat_high_vram_taken(x, y, pw, ph)) continue;
-            if (x != vx || y != vy) { give_back(); vx = x; vy = y; dirty = 1; }
+static int place_for(int w, int h, int *px, int *py) {
+    for (int y = h <= TILE ? 1024 - TILE : 512; y >= 512; y -= TILE)
+        for (int x = 0; x + w <= 1024; x += 64)
+            if (!tmst_compat_high_vram_taken(x, y, w, h)) { *px = x; *py = y; return 1; }
+    /* A low one inside a page row too (the Challenge's HUD on the fullest
+     * stages: none of the rows' tops was free beside TTT Hitspark's cells). */
+    for (int y = 1024 - h; h < TILE && y >= 512; y -= 8) {
+        if ((y - 512) / TILE != (y + h - 1 - 512) / TILE) continue;
+        for (int x = 0; x + w <= 1024; x += 64) {
+            if (tmst_compat_high_vram_taken(x, y, w, h) ||
+                (atlas_x >= 0 && x < atlas_x + ATLAS_W && atlas_x < x + w && y < atlas_y + ATLAS_H && atlas_y < y + h)) continue;
+            *px = x; *py = y;
             return 1;
         }
     }
     return 0;
 }
+static int find_place(void) {
+    int x, y;
+    if (!place_for(pw, ph, &x, &y)) return 0;
+    if (x != vx || y != vy) { give_back(); vx = x; vy = y; dirty = 1; }
+    return 1;
+}
+int tmst_overlay_room(int w, int h) { int x, y; return place_for(w, h, &x, &y); }
 
 /* This frame's chain: empty while hidden; the picture left out while the
  * stage engine leaves it no place (unless borrowed). */
@@ -828,14 +905,14 @@ static void write_chain(uint32_t e1_before) {
             }
             /* (held while uploaded for this place and size) */
             if (held_vx != vx || held_vy != vy || held_pw != pw || held_ph != ph) held_n = 0;
-            if (under) picture_prims(&k);
+            if (under) { picture_prims(&k); if (over_picture) over_picture(&k); }
         }
         for (int i = 0; i < builder_count; i++) builders[i](&k);
         if (!text_wanted && atlas_x >= 0) atlas_give_back();
         text_last = text_wanted; text_wanted = 0;
         if (!sheet_wanted && sheet_x >= 0) sheet_give_back();
         sheet_last = sheet_wanted; sheet_wanted = 0;
-        if (placed && !under) picture_prims(&k);
+        if (placed && !under) { picture_prims(&k); if (over_picture) over_picture(&k); }
         tmst_prim_room(&k, 1);
         tmst_prim_word(&k, e1_before);
     }
@@ -887,7 +964,8 @@ static void follow(uint32_t node) {
 
 static int ours(uint32_t at) {
     uint32_t lo = packet & 0x00FFFFFFu;
-    return at >= lo && at < lo + BUF_BYTES;
+    uint32_t game = game_packet & 0x00FFFFFFu;
+    return (at >= lo && at < lo + BUF_BYTES) || (game && at >= game && at < game + GAME_BYTES);
 }
 
 /* The ordering table's ranks: T3 clears it in reverse (ClearOTagR), so the
@@ -1020,7 +1098,8 @@ static void link_into(uint32_t start) {
     }
     while (at != 0x00FFFFFFu && n < MAX_WALK) {
         uint32_t node = 0x80000000u | at;
-        note_rank(node, psx_mod_read_word(node));
+        uint32_t head = psx_mod_read_word(node);
+        note_rank(node, head);
         if (ours(at)) {
             if (met) return;                            /* round again: never */
             met = 1;
@@ -1041,7 +1120,8 @@ static void link_into(uint32_t start) {
             continue;
         }
         for (int r = 0; r < RANKS; r++) if (node == rank_at[r]) { ranks[r].entry = node; ranks[r].e1 = gpu_e1; }
-        if (drawing()) for (int i = 0; i < visitor_count; i++) visitors[i](node);
+        /* An empty node (most of the ordering table) has nothing to visit. */
+        if (head >> 24 && drawing()) for (int i = 0; i < visitor_count; i++) visitors[i](node);
         follow(node);
         last = at;
         at = psx_mod_read_word(node) & 0x00FFFFFFu;
@@ -1056,9 +1136,11 @@ static void link_into(uint32_t start) {
 }
 
 extern void __real_gpu_ws_prepass_linked_list(uint32_t start_addr);
+void tmst_tekken2_plane_effects(uint32_t start) __attribute__((weak));   /* src/tekken2/tmst_tekken2_extras.c */
 void __wrap_gpu_ws_prepass_linked_list(uint32_t start_addr) {
     give_back_nodes();                  /* the list before is drawn */
     give_back_due_now();
+    if (tmst_tekken2_plane_effects && psx_mod_game_started()) tmst_tekken2_plane_effects(start_addr);
     if (ready && psx_mod_game_started()) link_into(start_addr);
     __real_gpu_ws_prepass_linked_list(start_addr);
 }

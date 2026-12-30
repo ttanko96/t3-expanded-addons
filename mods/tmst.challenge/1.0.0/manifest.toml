@@ -1,0 +1,28 @@
+format_version = 5
+id = "tmst.challenge"
+version = "1.0.0"
+name = "Challenge Mode"
+author = "TMST"
+description = "Challenges with medals and the four BONUS stages."
+license = "PolyForm-Noncommercial-1.0.0"
+resolver = "declarative"
+save_compatibility = "shared"
+
+[[target]]
+game_id = "SLUS-00402"
+exe_sha256 = "fbda8b68e5799dbef4af39a161783bc670c15b0aa0e87dce65e210717da19b8c"
+
+[[feature]]
+id = "challenge"
+name = "Challenge Mode"
+description = "CHALLENGE MODE in the main menu: 160 challenges, each with a time to beat for a bronze, silver or gold medal.\n\n- 40 Missions, 40 Modifiers, 40 Gauntlets and 40 Legacy Duels\n- 4 stages: Marshall's Dojo, Mountain Training Grounds, Colosseum Ruins, Takkle Town's\n- Medal points unlock the stages for VS and Practice (BONUS on the GAME line)\n\nNeeds: Arcade Stages; the 4 stages also need your tekken3.zip."
+group = "TMST"
+default_enabled = false
+
+[[plugin]]
+feature = "challenge"
+id = "tmst.challenge"
+
+[[plugin]]
+feature = "challenge"
+id = "tmst.challenge.stages"

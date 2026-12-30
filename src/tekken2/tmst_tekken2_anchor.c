@@ -37,6 +37,7 @@
 #include <stdint.h>
 
 int tmst_tekken2_remake_drawn(void);
+int tmst_tekken2_takkle_drawn(void);
 int32_t tmst_tekken2_fixed_period(void);
 const int16_t *tmst_tekken2_walls(int *n, int *radius);
 
@@ -129,11 +130,14 @@ int tmst_tekken2_anchor_begin(void) {
         freeze();
         return 1;
     }
+    /* Takkle Town's cars start just beyond the 7.5 m fighting apron.
+     * Keep the camera clear of their near panels as the midpoint moves. */
+    const double leash = tmst_tekken2_takkle_drawn() ? 1000.0 : LEASH;
     double ex = px - ax, ez = pz - az, d = sqrt(ex * ex + ez * ez);
     if (!anchored || d > JUMP || (phase < 6 && last_phase >= 6)) {
         ax = px; az = pz; anchored = 1;
-    } else if (!psx_mod_read_word(PAUSED) && d > LEASH) {
-        ax = px - ex * LEASH / d; az = pz - ez * LEASH / d;
+    } else if (!psx_mod_read_word(PAUSED) && d > leash) {
+        ax = px - ex * leash / d; az = pz - ez * leash / d;
     }
     last_phase = phase;
     dx = (int32_t)lround(ax) - px; dz = (int32_t)lround(az) - pz;

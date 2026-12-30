@@ -36,9 +36,12 @@
 #include "tmst_compat.h"
 #include "tmst_ui_font.h"
 #include "tmst_overlay.h"
+#include "tmst_title_font.h"
 #include "tmst_menu.h"
+#include "tmst_challenge.h"
 #include "tmst_music.h"
 #include "tmst_input.h"
+#include "tmst_pause.h"
 #include "tmst_spu.h"
 #include "tmst_bracket.h"
 #include "tmst_tournament_pools.h"
@@ -53,6 +56,7 @@
 #include "tmst_costume.h"
 #include "tmst_files.h"
 #include "tmst_legacy.h"
+#include "../skins/tmst_skins_rows.h"
 #include "cpu_state.h"
 #include "mod_plugins.h"
 #include "memcard.h"
@@ -119,7 +123,7 @@ static const char *const full_names[][2] = {
     {"armorking", "ARMOR KING"}, {"bruce", "BRUCE IRVIN"}, {"kunimitsu", "KUNIMITSU"}, {"jack2", "JACK-2"},
     {"lee", "LEE CHAOLAN"}, {"ganryu", "GANRYU"}, {"pjack", "PROTOTYPE JACK"}, {"devil", "DEVIL"}, {"angel", "ANGEL"},
     {"roger", "ROGER"}, {"alex", "ALEX"}, {"tetsujin", "TETSUJIN"}, {"wang", "WANG JINREI"}, {"unknown", "UNKNOWN"},
-    {"tiger", "TIGER JACKSON"}};
+    {"tiger", "TIGER JACKSON"}, {"feng", "FENG WEI"}, {"lili", "EMILIE DE ROCHEFORT"}};
 static const char *full_name(const char *key) {
     for (size_t i = 0; i < sizeof full_names / sizeof full_names[0]; i++)
         if (!strcasecmp(full_names[i][0], key)) return full_names[i][1];
@@ -173,7 +177,7 @@ static void build_roster(void) {
     if (roster_n) return;
     for (unsigned id = 0; id < STOCK; id++) {
         add_fighter(stock_keys[id], stock_names[id], id, 0);
-        art_load_stock_hd(stock_keys[id], id);       /* Expanded 1.5.1's, where made */
+        art_register_face(stock_keys[id], (int)id, 0);
     }
     add_fighter("panda", "PANDA", KUMA, 1);
     add_fighter("tiger", full_name("tiger"), EDDY, 2);
@@ -185,9 +189,9 @@ static void build_roster(void) {
         if (is_dr(id) && (!tekken3_guest_id || tekken3_guest_id(key) < 0)) continue;
         char name[40]; guest_label(key, is_dr(id), name, sizeof name);
         add_fighter(key, name, id, 0);
-        art_load_guest(key, is_dr(id));
+        art_register_face(key, -1, is_dr(id));
     }
-    art_load_guest("panda", 0); art_load_guest("tiger", 0);
+    art_register_face("panda", -1, 0); art_register_face("tiger", -1, 0);
     int dr = 0;
     for (int i = 0; i < roster_n; i++) dr += roster[i].dr;
     tmst_log("tournament: %d fighters in the roster, %d of them DR (the Free Tournament's only)", roster_n, dr);
@@ -272,8 +276,10 @@ static struct {
     uint16_t previous;
     unsigned version;
 } tm;
-static TmstBracket bracket;
+static TmstBracket bracket, run_bracket;    /* run_bracket: as drawn, for Challenge Mode's RETRY */
 static int menu_row = -1, release_wait;
+static int tournament_row = -1, challenge_row = -1, challenge;
+static int tournament_on, challenge_on;     /* the two features, at activation; `on`: either */
 
 static int team_grid(void) { return psx_mod_read_word(SCREEN) == GRID && psx_mod_read_word(MODE) == TEAM_BATTLE; }
 static uint32_t block(int p) { return GRID_BLOCK + (uint32_t)p * BLOCK_STRIDE; }
@@ -287,6 +293,7 @@ static unsigned cursor_fighter(void) {
 }
 
 static void begin(void) {
+    challenge = 0; menu_row = tournament_row;
     tm.pending = 1; tm.active = 0; tm.exiting = 0;
     tmst_log("tournament: chosen in the main menu");
 }
@@ -346,19 +353,20 @@ static int start_bracket(unsigned id, unsigned costume) {
  * fighters' records (the rounds won at +0x44, life 16.16 at +0x3F4, its
  * maximum at +0x3F8), the fight's rounds to win less one. */
 enum { TEAMS = 0x800afae1, TEAM_STRIDE = 13, T_LOST = 9, T_SIZE = 12, FIGHTERS = 0x800add5c, COSTUMES = 0x800add98,
-       AI_LEVEL = 0x800ae211, ROUNDS = 0x800afaa8,
+       AI_LEVEL = 0x800ae211, DIFFICULTY = 0x800ae208, ROUNDS = 0x800afaa8,
        RECORD = 0x800a9228, RECORD_STRIDE = 0x188c, ROUNDS_WON = 0x44, LIFE = 0x3f4, LIFE_MAX = 0x3f8,
        FIGHT = 8, LOADING = 11, RESULTS = 12, TITLE = 16, BOOT_LOADING = 1, AFTER_FIGHT = 18, ROUND_SETTLE = 60, ATTRACT = 6, RESULTS_READS = 2,
        CPU_MEMBER_RETURN = 0x800b0a7c };
 enum { FLOW_NONE, FLOW_MATCH, FLOW_BETWEEN };             /* a match to fight; the way back to the next */
-enum { NEXT_MATCH, ELIMINATED, CHAMPION, QUIT };
+enum { NEXT_MATCH, ELIMINATED, CHAMPION, QUIT, CHOOSE_SIDE };   /* CHOOSE_SIDE: Challenge Mode's next fixed duel */
 enum { STEP_SETTLE, STEP_PAGE, STEP_CURSOR, STEP_COSTUME, STEP_CARD };
 /* The cover's screens: the story (T1, T2, T3), the opening draw, the round's winners going up, the
  * wait for START (and the question to leave), the zoom onto the next match,
  * the match view (the loading screen), the champion's or the end's. */
 enum { SCR_NONE, SCR_DRAW, SCR_RESULT, SCR_WAIT, SCR_ASK, SCR_ZOOM, SCR_MATCH, SCR_END, SCR_STORY };
 enum { STORY_SPEED_NUM = 3, STORY_SPEED_DEN = 10 };      /* the story's text, pixels a frame */
-enum { DRAW_STEP = 6, RESULT_WAIT = 30, RESULT_MOVE = 48, ZOOM_FRAMES = 30, ZOOM_MAX = 190, MATCH_HOLD = 90 };
+enum { DRAW_STEP = 6, RESULT_WAIT = 30, RESULT_MOVE = 48, ZOOM_FRAMES = 30, ZOOM_MAX = 190, MATCH_HOLD = 90,
+       CHALLENGE_GUARD = 30 };
 static const unsigned char round_level[TMST_BRACKET_ROUNDS] = {1, 3, 5, 7, 9};
 static const char *const round_names[TMST_BRACKET_ROUNDS] = {"FIRST ROUND", "QUARTER FINAL", "SEMI FINAL", "FINAL",
                                                              "GRAND FINAL"};
@@ -404,7 +412,44 @@ static const char *screen_name(int i) {             /* Tiger by his full name, a
     return fighter_name(i);
 }
 static const ScreenRoster screen_roster = {screen_key, screen_name};
+extern int tmst_fixed_stage_ready(int kind, int stage) __attribute__((weak));     /* src/tekken2/tmst_tekken2_stages.c */
+static int challenge_read;                          /* the Challenge's save read since the start */
+/* Whether a BONUS stage (its number) is unlocked, for the STAGE line. The save
+ * is read on the first call unless CHALLENGE MODE has read it; it then follows the runs. */
+int tmst_bonus_stage_open(int stage) {
+    if (!challenge_read) {
+        progress_path();
+        if (!progress_file[0]) return 0;            /* no card yet: asked again */
+        challenge_open(progress_file);
+        challenge_read = 1;
+    }
+    return challenge_stage_open(stage);
+}
+static void begin_challenge(void) {
+    if (challenge && mt.flow == FLOW_BETWEEN) return; /* Automatic return through MENU. */
+    challenge = 1; menu_row = challenge_row;
+    tm.pending = 1; tm.active = 0; tm.exiting = 0;
+    progress_path();
+    challenge_roster(roster_find);
+    challenge_stages(tmst_fixed_stage_ready);
+    challenge_open(progress_file);
+    challenge_read = progress_file[0] != 0;
+}
+/* The mode's copy of GAME OPTION's difficulty: a Challenge's own for its
+ * fight, the player's back after it. */
+static int difficulty_was = -1;
+static void hold_difficulty(int own) {
+    if (own < 0) {
+        if (difficulty_was >= 0) psx_mod_write_half(DIFFICULTY, (uint16_t)difficulty_was);
+        difficulty_was = -1;
+        return;
+    }
+    int now = psx_mod_read_half(DIFFICULTY);
+    if (difficulty_was < 0) difficulty_was = now;
+    if (now != own) psx_mod_write_half(DIFFICULTY, (uint16_t)own);
+}
 static void restore_ai_level(void) {
+    hold_difficulty(-1);
     if (mt.ai_saved) psx_mod_write_byte(AI_LEVEL, (uint8_t)mt.ai_was);
     mt.ai_saved = 0;
 }
@@ -414,11 +459,17 @@ static void end_tournament(const char *why) {
     mt.flow = FLOW_NONE; mt.cover = 0; mt.stalled = 0; mt.hold = 0; mt.match = mt.opponent = -1;
     tmst_overlay_backdrop(0, 0);
 }
+/* The CPU's level for the match: its round's, a Gauntlet's own. */
+static unsigned match_level(void) {
+    int own = challenge ? challenge_level() : 0;
+    return own ? (unsigned)own : round_level[tmst_bracket_round(mt.match)];
+}
 static void intro_new_match(void);
 static void arm_match(void) {
     intro_new_match();
     mt.match = tmst_bracket_player_match(&bracket);
     mt.opponent = tmst_bracket_opponent(&bracket);
+    if (challenge) mt.opponent = challenge_opponent(mt.opponent);
     if (mt.match < 0 || mt.opponent < 0) { end_tournament("no match left"); return; }
     mt.flow = FLOW_MATCH; mt.life_set = 0; mt.fight_over = 0; mt.stalled = 0; mt.loading_seen = 0;
     /* Left from the pause (RESET), the main menu comes back on our row, not
@@ -429,7 +480,7 @@ static void arm_match(void) {
     mt.second = mt.match == TMST_GRAND_FINAL && d->boss2 ? roster_find(d->boss2) : -1;
     int r = tmst_bracket_round(mt.match);
     tmst_log("tournament: match %d, %s: %s vs %s (AI level %u)", mt.match + 1, round_names[r],
-             fighter_name(bracket.player), fighter_name(mt.opponent), round_level[r]);
+             fighter_name(bracket.player), fighter_name(mt.opponent), match_level());
 }
 
 /* The CPU's members: the opponent, and in the Grand Final of a boss with a
@@ -440,7 +491,7 @@ static int team_size(void) { return mt.second >= 0 ? 2 : 1; }
  * choice, not GAME OPTION's FIGHT COUNT); a boss with a second form a round
  * each, Unknown (who heals) one, the Free Tournament's drawn boss three. */
 static unsigned match_rounds(void) {
-    if (team_size() > 1) return 0;
+    if (challenge || team_size() > 1) return 0;
     if (mt.match == TMST_GRAND_FINAL && tm.tourney == TMST_TOURNEY_TTT) return 0;
     if (mt.match == TMST_GRAND_FINAL && tm.tourney == TMST_TOURNEY_FREE) return 2;
     return 1;
@@ -468,7 +519,7 @@ static int native_has(unsigned v, void *ctx) {
  * ID, none for Panda and Tiger (fighters of their own here). */
 static int opponent_extras(const Fighter *f, int *skins, unsigned *costumes) {
     if (f->id >= STOCK || !strcmp(f->key, "panda") || !strcmp(f->key, "tiger")) return 0;
-    return tmst_skins_extras(f->id, skins, costumes, 8);
+    return tmst_skins_extras(f->id, skins, costumes, TMST_SKIN_EXTRAS_MAX);
 }
 /* The Legacy Costume Pack on: a boss's own costume in its tournament
  * (tmst_costume_boss, issue #42), over the player's category or key. 0: none,
@@ -486,13 +537,46 @@ static int boss_costume(const Fighter *f, TmstCostume *c) {
     else *c = tmst_costume_guest_cat(cat, number, tekken3_guest_costume_files ? tekken3_guest_costume_files(id) : 1u, 0, 0);
     return 1;
 }
+/* A challenge's row of the Skin Selector on a fighter. A Legacy costume that is
+ * not there (the pack off): T3 P1, a guest's first. */
+static TmstCostume challenge_costume(const Fighter *f, int cat, int number) {
+    unsigned id = f->id;
+    if (cat == TMST_CAT_LEGACY) {
+        int v = tmst_legacy_variant(id, number);
+        if (v >= 0) return (TmstCostume){v, 0, 0, -1};
+        cat = TMST_CAT_T3; number = 1;
+    }
+    return tmst_costume_row(cat, number, f->key, id >= STOCK, native_has, &id,
+                            tekken3_guest_costume_files ? tekken3_guest_costume_files(id) : 1u);
+}
+/* A Mission's rival in its own clothes, whatever the player wears. 0: none set. */
+static int mission_costume(const Fighter *f, TmstCostume *c) {
+    int cat, number;
+    if (!challenge || !challenge_dress(&cat, &number)) return 0;
+    *c = challenge_costume(f, cat, number);
+    return 1;
+}
+/* A LEGACY DUEL's first fighter (slot 0, whoever plays him) in his own clothes,
+ * over any earlier pick on the Skin Selector's panel. 0: not him. */
+static int duel_costume(unsigned slot, unsigned id, TmstCostume *c) {
+    int cat, number;
+    if (!on || !challenge || slot || mt.flow == FLOW_NONE || !challenge_player() || !challenge_wear(&cat, &number)) return 0;
+    int i = roster_find(challenge_player());
+    if (i < 0 || roster[i].id != id) return 0;
+    *c = challenge_costume(&roster[i], cat, number);
+    return 1;
+}
+int tmst_tournament_dresses(unsigned slot, unsigned id) {
+    TmstCostume c;
+    return duel_costume(slot, id, &c);
+}
 /* An opponent's TTT1 model (a native's; -1 none) and game costume; *skin
  * (may be NULL) its skin, -1 none. */
 static TmstCostume opponent_costume_skin(const Fighter *f, int *skin) {
     unsigned id = f->id;
     TmstCostume own;
     if (skin) *skin = -1;
-    if (boss_costume(f, &own)) return own;
+    if (mission_costume(f, &own) || boss_costume(f, &own)) return own;
     /* CPU COSTUME = RANDOM (the user's request, 2026-12-13), the Free Tournament alone: one of
      * all of the opponent's rows, drawn for the match (this run's seed: another run, another
      * draw); Panda and Tiger (fighters of their own here) as before. */
@@ -511,7 +595,7 @@ static TmstCostume opponent_costume_skin(const Fighter *f, int *skin) {
     int cat, number;
     if (tmst_skins_on() && tmst_skins_choice(0, mt.pick >> 2, &cat, &number)) {
         if (id < STOCK) {
-            int skins[8]; unsigned costumes[8];
+            int skins[TMST_SKIN_EXTRAS_MAX]; unsigned costumes[TMST_SKIN_EXTRAS_MAX];
             int extras = cat == TMST_CAT_EXTRA ? opponent_extras(f, skins, costumes) : 0;
             /* The Legacy Costume Pack's (Panda and Tiger, fighters of their own here: none). */
             if (cat == TMST_CAT_LEGACY && strcmp(f->key, "panda") && strcmp(f->key, "tiger")) extras = tmst_legacy_count(id);
@@ -556,15 +640,26 @@ static int member_due(void) {
  * Jin's school outfit; 0x80097D40 + (ID * 4 + costume) * 4, arena at +10). */
 enum { RECORDS = 0x80097d40, RECORD_ARENA = 10, SCHOOL_ARENA = 7, ARENA = 0x800adc84, ARENA_COPY = 0x800afaa2 };
 extern int tmst_tekken1_stages_ready(void) __attribute__((weak));     /* src/tekken2/tmst_tekken2_stages.c */
+extern int tmst_fixed_stage_ready(int kind, int stage) __attribute__((weak));     /* the same */
+enum { JIN_ARENA = 8 };
 static int due_stage(const Fighter *f, int *stage, int *school) {
     *school = 0;
+    int fixed = challenge ? challenge_stage(stage) : TMST_TSTAGE_NONE;     /* a Mission's own */
+    if (fixed != TMST_TSTAGE_NONE) {
+        /* Its stage switched off, or not made here: Jin's Tekken 3 stage (the user, 2026-12-27). */
+        if (fixed != TMST_TSTAGE_T3 && !(tmst_fixed_stage_ready && tmst_fixed_stage_ready(fixed, *stage))) {
+            *stage = JIN_ARENA;
+            return TMST_TSTAGE_T3;
+        }
+        return fixed;
+    }
     if (f->id < STOCK) {
         /* The costume it wears (the player's button's), not the roster's:
          * Xiaoyu's and Jin's third (R1, Start) is the school's. */
         uint32_t record = psx_mod_read_word(RECORDS + (f->id * 4 + member_costume(f)) * 4);
         *school = record >> 24 == 0x80 && psx_mod_read_byte(record + RECORD_ARENA) == SCHOOL_ARENA;
     }
-    /* The Tekken 1 Tournament on Tekken 1's stages (Tekken 1 Content's, its
+    /* The Tekken 1 Tournament on Tekken 1's stages (Tekken 1 Stages', its
      * part on): this run's order, a stage a match (the player's k-th the
      * order's k-th); Heihachi his Tekken 2 Pagoda. Without them its Tekken 2 list. */
     if (tm.tourney == TMST_TOURNEY_T1 && tmst_tekken1_stages_ready && tmst_tekken1_stages_ready() && mt.match >= 0)
@@ -613,7 +708,9 @@ int tmst_tournament_fight_music(const char **key, const char **cat, const char *
     const Fighter *f = member_fighter(member_due());
     int stage, school, kind = due_stage(f, &stage, &school), arcade = tmst_music_version() == TMST_MUSIC_ARCADE;
     *key = f->key;
-    *name = tmst_tourney_music(tm.tourney, f->key, kind, stage, arcade, cat);
+    int own;
+    *name = challenge && challenge_stage(&own) ? tmst_stage_own_music(f->key, kind, stage, arcade, cat)
+                                               : tmst_tourney_music(tm.tourney, f->key, kind, stage, arcade, cat);
     if (arcade && *name && *cat && !strcmp(*cat, "t3-console")) {
         const char *a = t3_arcade_piece(*name, cat);
         if (a) *name = a;
@@ -626,7 +723,7 @@ int tmst_tournament_fight_stage(unsigned mode, int *stage) {
     if (!in_match() || mode != TEAM_BATTLE) return TMST_TSTAGE_NONE;
     const Fighter *f = member_fighter(member_due());
     int school, kind = due_stage(f, stage, &school);
-    static const char *const kinds[] = {"none", "Tekken 2", "Tekken 3", "Tekken Tag", "Tekken 1"};
+    static const char *const kinds[] = {"none", "Tekken 2", "Tekken 3", "Tekken Tag", "Tekken 1", "Bonus"};
     tmst_log("tournament: %s's stage in %s: %s %d%s", f->name, tmst_tourney(tm.tourney)->name, kinds[kind], *stage,
              school ? " (school)" : "");
     return kind;
@@ -659,7 +756,8 @@ static void place_opponent(void) {
     psx_mod_write_byte(TEAMS + TEAM_STRIDE + T_SIZE, 0);
     mt.size_held = 1;
     if (!mt.ai_saved) { mt.ai_was = psx_mod_read_byte(AI_LEVEL); mt.ai_saved = 1; }
-    psx_mod_write_byte(AI_LEVEL, round_level[tmst_bracket_round(mt.match)]);
+    psx_mod_write_byte(AI_LEVEL, match_level());
+    hold_difficulty(challenge ? challenge_difficulty() : -1);
 }
 extern void __tmst_chain_func_8004F0E4(CPUState *cpu);
 #ifdef TMST_BRIDGE_func_8004F0E4
@@ -703,12 +801,55 @@ extern void __tmst_chain_func_8004439C(CPUState *cpu);
 extern void __real_func_8004439C(CPUState *cpu);
 void __tmst_chain_func_8004439C(CPUState *cpu) { __real_func_8004439C(cpu); }
 #endif
+/* A K.O. that misses the Challenge's goal is the player's loss, but the
+ * routine starts the rival's fall itself (his life at 0, actor +0xDE). So for
+ * that one pass his life and maximum are HELD higher, out of any hit's reach,
+ * and put right at the routine's end (0x800448AC), before anything else sees
+ * them. */
+enum { HELD = 1000 << 16 };
+static struct { int on; } held;
+static void held_add(uint32_t by) {
+    uint32_t foe = RECORD + RECORD_STRIDE;
+    psx_mod_write_word(foe + LIFE_MAX, psx_mod_read_word(foe + LIFE_MAX) + by);
+    psx_mod_write_word(foe + LIFE, psx_mod_read_word(foe + LIFE) + by);
+}
+static void held_back(void) {
+    uint32_t foe = RECORD + RECORD_STRIDE;
+    held.on = 0;
+    int missed = (int32_t)psx_mod_read_word(foe + LIFE) <= HELD;
+    if (missed) psx_mod_write_word(foe + LIFE, HELD + (1 << 16));
+    held_add(0u - HELD);
+    if (missed) { tmst_log("tournament: a knockout short of the goal, the rival stays up"); challenge_ko_missed(); }
+}
 void __wrap_func_8004439C(CPUState *cpu) {
-    if (on && mt.flow == FLOW_MATCH && (cpu->pc == 0 || cpu->pc == 0x8004439c) &&
+    int playing = challenge && mt.flow == FLOW_MATCH && (cpu->pc == 0 || cpu->pc == 0x8004439c) &&
+                  (cpu->gpr[4] == RECORD || cpu->gpr[4] == RECORD + RECORD_STRIDE) &&
+                  psx_mod_read_word(SCREEN) == FIGHT && psx_mod_read_half(PHASE) == 8;
+    if (playing && cpu->gpr[4] == RECORD) challenge_frame();
+    if (playing && held.on) held_back();             /* the pass before never came back */
+    if (playing && cpu->gpr[4] == RECORD + RECORD_STRIDE && challenge_ko_misses()) {
+        held.on = 1;
+        held_add(HELD);
+    }
+    if (on && !challenge && mt.flow == FLOW_MATCH && (cpu->pc == 0 || cpu->pc == 0x8004439c) &&
         cpu->gpr[4] == RECORD + RECORD_STRIDE && psx_mod_read_word(MODE) == TEAM_BATTLE &&
         tekken3_guest_switches_on_button && tekken3_guest_switches_on_button(1))
         regenerate(cpu->gpr[4]);
     __tmst_chain_func_8004439C(cpu);
+    /* Not while the rival's life is HELD: the rules would take it for his own,
+     * and its return for a hit. The next frame judges this one. */
+    if (playing && !held.on) challenge_health();
+}
+/* The routine's end (0x800448AC, every way through it: the total damage kept,
+ * the registers back): a function of its own in the generated code. */
+extern void __tmst_chain_func_800448AC(CPUState *cpu);
+#ifdef TMST_BRIDGE_func_800448AC
+extern void __real_func_800448AC(CPUState *cpu);
+void __tmst_chain_func_800448AC(CPUState *cpu) { __real_func_800448AC(cpu); }
+#endif
+void __wrap_func_800448AC(CPUState *cpu) {
+    if (held.on) held_back();
+    __tmst_chain_func_800448AC(cpu);
 }
 
 /* The announcer's round (issue #20): the round's opening (0x8003DA8C, each
@@ -1100,6 +1241,17 @@ static int cpu_variant(unsigned slot, unsigned id, unsigned costume) {
 }
 /* Asked by the core (src/core/tmst_costume.c, which wraps the Expanded's three). */
 static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
+    /* A duel's first fighter: his own clothes, the player's or (as P2) the
+     * CPU's, who drives him only after loading: no CPU COSTUME over them. */
+    TmstCostume duel;
+    if (duel_costume(slot, id, &duel)) {
+        static unsigned told = 0xffffffffu;
+        unsigned now = id << 16 | (unsigned)(duel.variant & 0xff) << 8 | duel.costume;
+        if (now != told) tmst_log("tournament: P1 (ID %u) wears the duel's own: TTT1 model %d, costume %u", id, duel.variant, duel.costume);
+        told = now;
+        if (kind == TMST_MODEL_CPU_GUEST) return duel.variant >= 5 ? duel.variant : (int)duel.costume;
+        return duel.ps1 ? -1 : duel.variant;
+    }
     if (kind != TMST_MODEL_CPU_GUEST) {
         int v = cpu_variant(slot, id, value);
         return v == -2 ? TMST_MODEL_PASS : v;
@@ -1109,6 +1261,7 @@ static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
     TmstCostume legacy = opponent_costume(f);
     if (legacy.variant >= 5) { costume_told(f, "LEGACY costume", legacy.variant); return legacy.variant; }
     TmstCostume own;                          /* a boss's own (Kazuya's, Unknown's TTT P1) */
+    if (mission_costume(f, &own)) { costume_told(f, "the Mission's costume", (int)own.costume); return (int)own.costume; }
     if (boss_costume(f, &own)) { costume_told(f, "the boss's own costume", (int)own.costume); return (int)own.costume; }
     /* RANDOM's (the Free Tournament): the costume drawn, not the player's key's. */
     if (tm.tourney == TMST_TOURNEY_FREE && tmst_skins_cpu_random()) {
@@ -1146,6 +1299,57 @@ void __wrap_func_80050450(CPUState *cpu) {
 
 /* A match under way: the opponent kept through the loading screen, the
  * result at the results. */
+/* Canon keeps the native matchup in order. As in VS Plus, route the
+ * first controller through port two and put the AI on the opposite side.
+ * Wait until the game has loaded the fighters. The grid also visits
+ * screen 8 briefly, when switching sides would randomize the P1 fighter. */
+enum { SIDE_HUMANS = 0x800ae1f8u, SIDE_MASK = 0x800adf10u, SIDE_AI = 0xc5 };
+static struct {
+    int active, borrowed;
+    uint16_t buttons, human[2], mask;
+    uint8_t ai[2];
+} right_pad;
+static void route_right(int enable) {
+    if (!enable) {
+        if (!right_pad.active) return;
+        tmst_compat_pad_set(1,!right_pad.borrowed,0xffff);
+        for (int i = 0; i < 2; i++) {
+            psx_mod_write_half(SIDE_HUMANS+2*i,right_pad.human[i]);
+            psx_mod_write_byte(RECORD+RECORD_STRIDE*i+SIDE_AI,right_pad.ai[i]);
+        }
+        psx_mod_write_half(SIDE_MASK,right_pad.mask);
+        right_pad.active = 0;
+        return;
+    }
+    if (!right_pad.active) {
+        right_pad.buttons = 0xffff;
+        right_pad.borrowed = tmst_compat_pad_connected(1) == 0 && tmst_compat_pad_set(1,1,0xffff);
+        right_pad.mask = psx_mod_read_half(SIDE_MASK);
+        for (int i = 0; i < 2; i++) {
+            right_pad.human[i] = psx_mod_read_half(SIDE_HUMANS+2*i);
+            right_pad.ai[i] = psx_mod_read_byte(RECORD+RECORD_STRIDE*i+SIDE_AI);
+        }
+        right_pad.active = 1;
+    }
+    for (int i = 0; i < 2; i++) {
+        psx_mod_write_half(SIDE_HUMANS+2*i,(uint16_t)i);
+        psx_mod_write_byte(RECORD+RECORD_STRIDE*i+SIDE_AI,(uint8_t)!i);
+    }
+    psx_mod_write_half(SIDE_MASK,2);
+}
+/* A Challenge's rival finishing a string: his record's input is the second
+ * pad's meanwhile, the AI's again after it. */
+static struct { int on, borrowed; uint16_t buttons; } rival_pad;
+static void drive_rival(int enable) {
+    uint16_t buttons = 0xffff;
+    int play = enable && challenge_rival_pad(&buttons);
+    if (!play && !rival_pad.on) return;
+    if (!rival_pad.on) rival_pad.borrowed = tmst_compat_pad_connected(1) == 0;
+    rival_pad.buttons = buttons;
+    if (!tmst_compat_pad_set(1, play || !rival_pad.borrowed, buttons)) play = 0;
+    rival_pad.on = play;
+    psx_mod_write_byte(RECORD + RECORD_STRIDE + SIDE_AI, (uint8_t)!play);
+}
 static void match_tick(unsigned screen) {
     /* The CPU's Tekken 3 arena (TTT stage's arena), every VBlank until the
      * fight: the game's Team Battle loading writes its chooser's again. */
@@ -1181,9 +1385,10 @@ static void match_tick(unsigned screen) {
      * COUNT for the fight (0x800AFAA8; Team Battle's own is 0). */
     unsigned rounds = match_rounds();
     if ((screen == LOADING || screen == FIGHT) && psx_mod_read_byte(ROUNDS) != rounds) psx_mod_write_byte(ROUNDS, (uint8_t)rounds);
-    unsigned level = round_level[tmst_bracket_round(mt.match)];
+    unsigned level = match_level();
     if ((screen == LOADING || screen == FIGHT) && mt.ai_saved && psx_mod_read_byte(AI_LEVEL) != level)
         psx_mod_write_byte(AI_LEVEL, (uint8_t)level);
+    if ((screen == LOADING || screen == FIGHT) && mt.ai_saved) hold_difficulty(challenge ? challenge_difficulty() : -1);
     if (screen == FIGHT) {
         uint32_t max = psx_mod_read_word(RECORD + LIFE_MAX), max2 = psx_mod_read_word(RECORD + RECORD_STRIDE + LIFE_MAX);
         unsigned won = psx_mod_read_byte(RECORD + ROUNDS_WON) + psx_mod_read_byte(RECORD + RECORD_STRIDE + ROUNDS_WON);
@@ -1195,7 +1400,7 @@ static void match_tick(unsigned screen) {
         /* Not for the boss's second form: the player goes on to it with the
          * life the first left (the user's choice). */
         if (mt.life_set && won != mt.rounds_won) { mt.rounds_won = won; if (team_size() == 1) mt.round_end = tm.frames | 1; }
-        if (mt.round_end && tm.frames - mt.round_end >= ROUND_SETTLE && psx_mod_read_word(RECORD + LIFE) &&
+        if (!challenge && mt.round_end && tm.frames - mt.round_end >= ROUND_SETTLE && psx_mod_read_word(RECORD + LIFE) &&
             psx_mod_read_word(RECORD + RECORD_STRIDE + LIFE)) {
             psx_mod_write_word(RECORD + LIFE, max); psx_mod_write_word(RECORD + RECORD_STRIDE + LIFE, max2);
             mt.round_end = 0;
@@ -1205,6 +1410,21 @@ static void match_tick(unsigned screen) {
     if (screen == RESULTS) {
         int p1_lost = psx_mod_read_byte(TEAMS + T_LOST) != 0, p2_lost = psx_mod_read_byte(TEAMS + TEAM_STRIDE + T_LOST) != 0;
         int won = p2_lost && !p1_lost;
+        if (challenge) {
+            int fighter = challenge_side() ? mt.opponent : bracket.player;
+            if (challenge_side()) won = p1_lost && !p2_lost;
+            int more = challenge_finish(won, screen_key(fighter), screen_name(fighter));
+            if (more) {
+                tmst_bracket_player_result(&bracket, 1);
+                mt.match = tmst_bracket_player_match(&bracket);
+                mt.opponent = challenge_opponent(tmst_bracket_opponent(&bracket));
+            }
+            mt.outcome = more ? NEXT_MATCH : challenge_passed() ? CHAMPION : ELIMINATED;
+            mt.flow = FLOW_BETWEEN; mt.confirmed = more; mt.cover = 1; mt.previous = 0;
+            mt.scr = more ? SCR_NONE : SCR_END; mt.scr_at = tm.frames;
+            tmst_menu_select_next_time(menu_row);
+            return;
+        }
         uint32_t decided = tmst_bracket_player_result(&bracket, won);
         /* Lost to the boss's second form (the first one down): it is the winner. */
         if (!won && mt.second >= 0 && p2_lost) bracket.winner[mt.match] = mt.second;
@@ -1234,7 +1454,15 @@ static void match_tick(unsigned screen) {
         return;
     }
     /* Left without results (the pause's RESET): the tournament is dropped. */
-    if (screen == TITLE || screen == MENU) end_tournament("left the match");
+    if (screen == TITLE || screen == MENU) {
+        if (challenge) {
+            /* Pause RESET. Drive the native transition back under the cover, without a result. */
+            restore_ai_level();
+            mt.flow = FLOW_BETWEEN; mt.outcome = QUIT; mt.confirmed = 1;
+            mt.cover = 1; mt.scr = SCR_NONE; mt.previous = 0; mt.hold = 0;
+            tmst_menu_select_next_time(menu_row);
+        } else end_tournament("left the match");
+    }
 }
 
 /* Between the matches: the cover from the results on (they are not shown:
@@ -1253,10 +1481,11 @@ static void between_tick(unsigned screen) {
     if (screen == RESULTS && psx_mod_read_half(PHASE) >= RESULTS_READS) mt.hold = tm.frames / 4 & 1 ? 0 : B_START;
     if (psx_mod_read_word(MODE) == ATTRACT && screen != MENU && screen != BOOT_LOADING)
         mt.hold = tm.frames / 4 & 1 ? 0 : B_START;
-    if (screen == MENU && mt.outcome != NEXT_MATCH) {
+    if (!challenge && screen == MENU && mt.outcome != NEXT_MATCH) {
         if (mt.confirmed) end_tournament("back to the main menu");
         return;
     }
+    if (challenge && screen == TITLE) mt.hold = tm.frames / 4 & 1 ? 0 : B_START;
     if (screen == MENU && tmst_menu_highlighted(menu_row)) mt.hold = tm.frames / 4 & 1 ? 0 : B_CROSS;
 }
 
@@ -1405,6 +1634,18 @@ static uint16_t screen_input(uint16_t buttons) {
         tm.armed = 1;
     }
     if (tm.view == VIEW_LIST) {
+        if (challenge) {
+            int dir = edges & B_DOWN ? 1 : edges & B_UP ? -1 : edges & B_RIGHT ? 5 : edges & B_LEFT ? -5 : 0;
+            int action = challenge_menu(dir, edges & B_CROSS, edges & B_CIRCLE);
+            if (dir || (edges & (B_CROSS | B_CIRCLE))) tm.version++;
+            if (action < 0) exit_to_menu();
+            if (action > 0) {
+                tm.tourney = TMST_TOURNEY_FREE; tm.view = VIEW_GRID;
+                tm.version++; tm.armed = 0; grid_key = 0;
+                if (unified() && tmst_unified_select_set_allowed) tmst_unified_select_set_allowed(unified_allowed);
+            }
+            return none;
+        }
         int moved = tm.sel;
         if (edges & B_UP) moved = (tm.sel + TMST_TOURNEYS - 1) % TMST_TOURNEYS;
         if (edges & B_DOWN) moved = (tm.sel + 1) % TMST_TOURNEYS;
@@ -1419,6 +1660,7 @@ static uint16_t screen_input(uint16_t buttons) {
         return none;
     }
     if (tm.view == VIEW_GRID) {
+        if (challenge && challenge_player()) return none;
         if (edges & B_SELECT && !card_open) {
             tm.view = VIEW_LIST; tm.version++; tm.armed = 0;
             if (unified() && tmst_unified_select_set_allowed) tmst_unified_select_set_allowed(NULL);
@@ -1460,6 +1702,38 @@ static uint16_t screen_input(uint16_t buttons) {
     return buttons;                           /* picked: the MOVESET card and the game's own way on */
 }
 
+/* A run from its first match, the bracket drawn: the grid waits under the
+ * cover, where pick_tick picks the player's fighter (mt.pick) again. */
+static int story_load(int tourney);
+static void begin_run(void) {
+    mt.shown = mt.fresh = 0; mt.unlocked = -1;
+    mt.match = tmst_bracket_player_match(&bracket); mt.opponent = tmst_bracket_opponent(&bracket);
+    mt.flow = FLOW_BETWEEN; mt.outcome = NEXT_MATCH; mt.cover = 1; mt.confirmed = 0; mt.previous = 0;
+    mt.story_done = 0;
+    if (challenge) {
+        run_bracket = bracket;
+        challenge_start();
+        mt.opponent = challenge_opponent(mt.opponent);
+        mt.confirmed = 1; mt.scr = SCR_NONE;
+    } else mt.scr = story_load(tm.tourney) ? SCR_STORY : SCR_DRAW;
+    mt.scr_at = tm.frames; mt.step = STEP_SETTLE; mt.step_at = tm.frames; mt.tries = 0;
+}
+/* The choice under Challenge Mode's result. The game is on its way back to
+ * the grid meanwhile: open already, it is given the fighter here; else as
+ * it opens (tick), as between two matches. */
+static void after_challenge(int action) {
+    int again = action == CHALLENGE_RETRY;
+    if (again) bracket = run_bracket;
+    else if (action == CHALLENGE_NEXT) {
+        if (challenge_next()) mt.outcome = CHOOSE_SIDE;
+        else again = start_bracket(mt.pick >> 2, mt.pick & 3);
+    }
+    tmst_log("tournament: challenge %s", again ? "started again" : mt.outcome == CHOOSE_SIDE ? "side select" : "menu");
+    if (!again) { mt.confirmed = 1; return; }
+    begin_run();
+    if (tm.active) { tm.view = VIEW_GRID; tm.sel = tm.tourney; tm.version++; }
+}
+
 /* The player's buttons on the cover: START (or CROSS) skips an animation,
  * then goes on; CIRCLE asks to leave the tournament (CROSS yes, CIRCLE no).
  * Under the cover the game has only the buttons pressed for it. */
@@ -1468,6 +1742,17 @@ static void cover_input(uint16_t buttons) {
     mt.previous = buttons;
     if (!mt.cover) return;
     int go = (edges & (B_START | B_CROSS)) != 0;
+    if (challenge && mt.scr == SCR_END && !mt.confirmed) {
+        if (tm.frames - mt.scr_at < CHALLENGE_GUARD) return;    /* the fight's last presses */
+        if (edges & (B_DOWN | B_UP)) {
+            challenge_scroll(edges & B_DOWN ? 1 : -1);
+            tm.version++;
+        }
+        int action = challenge_result_input(edges & B_RIGHT ? 1 : edges & B_LEFT ? -1 : 0, go, edges & B_CIRCLE);
+        if (edges & (B_RIGHT | B_LEFT)) tm.version++;
+        if (action != CHALLENGE_WAIT) after_challenge(action);
+        return;
+    }
     if (mt.scr == SCR_STORY) {               /* START skips it; at its end CROSS (or START) starts the draw */
         if ((edges & B_START) || (mt.story_done && (edges & B_CROSS))) {
             tmst_log("tournament: the story %s", mt.story_done ? "read" : "skipped");
@@ -1496,6 +1781,22 @@ static uint16_t input(int player, uint16_t buttons) {
         }
         return 0xffff;
     }
+    if (right_pad.active && psx_mod_read_word(SCREEN) == FIGHT) {
+        if (player == 1) return right_pad.buttons;
+        if (player == 0) {
+            right_pad.buttons = buttons;
+            /* A connected second slot may not be sampled (e.g. a P1
+             * override). Feed it here too, before the next game poll. */
+            tmst_compat_pad_set(1,1,right_pad.borrowed ? tmst_input_run(1,buttons) : buttons);
+            return 0xffff;
+        }
+    }
+    if (rival_pad.on && player == 1) return rival_pad.buttons;
+    /* One player: the second pad does nothing till the Challenge is left. */
+    if (challenge && player == 1 && (tm.active || mt.flow != FLOW_NONE)) return 0xffff;
+    if (challenge && player == 0 && mt.flow == FLOW_MATCH && psx_mod_read_word(SCREEN) == FIGHT &&
+        psx_mod_read_half(PHASE) == 8 && tmst_pause_kind() == TMST_PAUSE_NONE)
+        return challenge_buttons(buttons);
     if (mt.flow == FLOW_BETWEEN && player == 0) cover_input(buttons);
     if (mt.flow == FLOW_BETWEEN && (mt.cover || mt.stalled) && !tm.active)
         return player != 0 ? 0xffff : mt.stalled ? (uint16_t)(buttons & ~mt.hold) : (uint16_t)~mt.hold;
@@ -1517,45 +1818,58 @@ static uint16_t input(int player, uint16_t buttons) {
  * a picture of 1024 x 392 texels on the screen's rows 284..480 in the
  * UI font (Fira Sans). The title font: page (832,0) 4 bpp, palette (336,505), cells
  * of 14 x 24 from u 172, six to a row: 1..9, A..Z, !. */
-enum { CENTRE_X = 184, FONT_PAGE = 832 / 64, FONT_CLUT = (505 << 6) | (336 / 16), FONT_U = 172,
+enum { CENTRE_X = 184, FONT_PAGE = 832 / 64, FONT_CLUT = (505 << 6) | (336 / 16),
        GLYPH_W = 14, GLYPH_H = 24, ADVANCE = 13, PANEL_TOP = 256, BANNER_TOP = 24, BANNER_H = 32,
        PANEL = 0x140c10, BANNER = 0x1018a8, HIDE_FROM_Y = 256, BACKDROP_W = 300,
        WHITE_CLUT = (505 << 6) | (352 / 16), FIGHT_X = 28, FIGHT_Y = 42 };
-static int font_glyph(char c) {
-    if (c >= '1' && c <= '9') return c - '1';
-    if (c >= 'A' && c <= 'Z') return 9 + c - 'A';
-    return c == '!' ? 35 : -1;
-}
-static uint32_t font_uv(int i, int du, int dv) {
-    int u = FONT_U + i % 6 * GLYPH_W + du;
-    return (uint32_t)(u > 255 ? 255 : u) | (uint32_t)(i / 6 * GLYPH_H + dv) << 8;
-}
 /* A line of the title font from x (align 0), centred on x (1) or ending at
  * x (2), scaled by num/den, tinted (0x808080 as it is). Characters it lacks
- * (0, punctuation) leave their room. */
+ * (0, punctuation) leave their room. In the game's own packets: the
+ * Expanded draws the arcade HUD's finer cells of the letters. */
 static int font_width(const char *s, int num, int den) {
     int n = (int)strlen(s);
     return n ? (n * ADVANCE + (GLYPH_W - ADVANCE)) * num / den : 0;
+}
+/* The game's letters have no apostrophe (JIN'S REVENGE): a stroke in a black edge. */
+static void apostrophe(TmstPrims *k, int x, int y, uint32_t bgr) {
+    for (int edge = 1; edge >= 0; edge--) {
+        tmst_prim_room(k, 3);
+        tmst_prim_word(k, 0x60000000u | (edge ? 0 : bgr));
+        tmst_prim_word(k, tmst_xy(x - edge, y - edge));
+        tmst_prim_word(k, tmst_xy(2 + 2 * edge, 4 + 2 * edge));
+    }
 }
 static void font_line_in(TmstPrims *k, const char *s, int x, int y, int align, int num, int den, uint32_t tint,
                          uint32_t clut) {
     int advance = ADVANCE * num / den, w = GLYPH_W * num / den, h = GLYPH_H * num / den;
     x -= align == 1 ? font_width(s, num, den) / 2 : align == 2 ? font_width(s, num, den) : 0;
+    tmst_prim_as_game(k, 1);
     for (; *s; s++, x += advance) {
-        int i = font_glyph(*s);
+        int i = tmst_title_glyph(*s);
+        if (*s == '\'') apostrophe(k, x + w / 2 - 1, y + 1, 0xffffff);
         if (i < 0) continue;
         tmst_prim_room(k, 9);
         tmst_prim_word(k, 0x2c000000u | tint);
-        tmst_prim_word(k, tmst_xy(x, y)); tmst_prim_word(k, font_uv(i, 0, 0) | clut << 16);
-        tmst_prim_word(k, tmst_xy(x + w, y)); tmst_prim_word(k, font_uv(i, GLYPH_W, 0) | (uint32_t)FONT_PAGE << 16);
-        tmst_prim_word(k, tmst_xy(x, y + h)); tmst_prim_word(k, font_uv(i, 0, GLYPH_H));
-        tmst_prim_word(k, tmst_xy(x + w, y + h)); tmst_prim_word(k, font_uv(i, GLYPH_W, GLYPH_H));
+        tmst_prim_word(k, tmst_xy(x, y)); tmst_prim_word(k, tmst_title_uv(i, 0, 0) | clut << 16);
+        tmst_prim_word(k, tmst_xy(x + w, y)); tmst_prim_word(k, tmst_title_uv(i, GLYPH_W, 0) | (uint32_t)FONT_PAGE << 16);
+        tmst_prim_word(k, tmst_xy(x, y + h)); tmst_prim_word(k, tmst_title_uv(i, 0, GLYPH_H));
+        tmst_prim_word(k, tmst_xy(x + w, y + h)); tmst_prim_word(k, tmst_title_uv(i, GLYPH_W, GLYPH_H));
     }
+    tmst_prim_as_game(k, 0);
 }
 static void font_line(TmstPrims *k, const char *s, int x, int y, int align, int num, int den, uint32_t tint) {
     font_line_in(k, s, x, y, align, num, den, tint, FONT_CLUT);
 }
-static void font_text(TmstPrims *k, const char *s, int cx, int y, uint32_t tint) { font_line(k, s, cx, y, 1, 1, 1, tint); }
+/* The Skin Selector's arrow, pointing left (dir 1) or right (-1). */
+static void say_arrow(TmstPrims *k, int x, int y, int dir) {
+    for (int edge = 1; edge >= 0; edge--) {
+        tmst_prim_room(k, 4);
+        tmst_prim_word(k, 0x20000000u | (edge ? 0x101010 : 0x3040f0));
+        tmst_prim_word(k, tmst_xy(x - 2 * edge * dir, y));
+        tmst_prim_word(k, tmst_xy(x + (8 + 2 * edge) * dir, y - 6 - 3 * edge));
+        tmst_prim_word(k, tmst_xy(x + (8 + 2 * edge) * dir, y + 6 + 3 * edge));
+    }
+}
 static void flat(TmstPrims *k, uint32_t colour, int x, int y, int w, int h) {
     tmst_prim_room(k, 3);
     tmst_prim_word(k, 0x60000000u | colour); tmst_prim_word(k, tmst_xy(x, y)); tmst_prim_word(k, tmst_xy(w, h));
@@ -1567,6 +1881,7 @@ static void shaded_band(TmstPrims *k, int x0, int x1, int y, int h, uint32_t a, 
     tmst_prim_word(k, a);               tmst_prim_word(k, tmst_xy(x0, y + h));
     tmst_prim_word(k, b);               tmst_prim_word(k, tmst_xy(x1, y + h));
 }
+static int pic_on; /* A cover or a Challenge list is up. */
 static int showing(void) { return tm.active && (tm.view == VIEW_LIST || tm.view == VIEW_GRID || tm.exiting); }
 static const char *boss_name(int t);
 static void hud_prims(TmstPrims *k);
@@ -1582,13 +1897,24 @@ static void cover_line(TmstPrims *k, int y, const char *s, int scale, uint32_t t
 }
 static void cover_prims(TmstPrims *k) {
     flat(k, 0x000000, -128, 0, 624, 480);
-    if (mt.flow == FLOW_MATCH || mt.outcome != NEXT_MATCH || mt.match < 0) return;   /* the fight just over: black */
+    if (challenge || mt.flow == FLOW_MATCH || mt.outcome != NEXT_MATCH || mt.match < 0) return;   /* the fight just over: black */
     cover_line(k, 100, round_names[tmst_bracket_round(mt.match)], BIG, GOLD);
     cover_line(k, 170, fighter_name(bracket.player), BIG, WHITE);
     cover_line(k, 215, "VS", SMALL, GREY);
     cover_line(k, 245, fighter_name(mt.opponent), BIG, WHITE);
 }
+/* The Challenge's NIGHTMARE: the whole screen darkened by `dark` of 255, the
+ * bars, the clocks and the wide screen's sides too (taken off the picture,
+ * B - F; the Challenge's own picture lies under it, TMST_OVERLAY_UNDER). */
+static void darkness(TmstPrims *k, int dark) {
+    if (dark <= 0) return;
+    tmst_prim_room(k, 4);
+    tmst_prim_word(k, 0xe1000440u);
+    tmst_prim_word(k, 0x62000000u | (uint32_t)dark * 0x010101u);
+    tmst_prim_word(k, tmst_xy(-128, 0)); tmst_prim_word(k, tmst_xy(624, 480));
+}
 static void tournament_prims(TmstPrims *k) {
+    if (challenge && !mt.cover && showing() && tm.view == VIEW_LIST) return;
     /* The loading screen: for its first frames the grid goes on drawing its
      * way out, black over it until a list holds the VS portraits (the
      * visitor walks a list before this builds our part of it). Then the
@@ -1596,7 +1922,7 @@ static void tournament_prims(TmstPrims *k) {
      * fight_letters), in the font's white palette. */
     if (mt.flow == FLOW_MATCH && mt.match >= 0 && psx_mod_read_word(SCREEN) == LOADING) {
         if (!mt.loading_vs) { flat(k, 0x000000, -128, 0, 624, 480); return; }     /* still the grid's lists */
-        font_line_in(k, round_names[tmst_bracket_round(mt.match)], FIGHT_X, FIGHT_Y, 0, 1, 1, 0x808080, WHITE_CLUT);
+        font_line_in(k, challenge ? challenge_title() : round_names[tmst_bracket_round(mt.match)], FIGHT_X, FIGHT_Y, 0, 1, 1, 0x808080, WHITE_CLUT);
         return;
     }
     if (mt.cover) { cover_prims(k); return; }
@@ -1608,22 +1934,37 @@ static void tournament_prims(TmstPrims *k) {
         flat(k, 0x000000, -128, 0, 624, 480);
         return;
     }
-    if (mt.flow == FLOW_MATCH && now == FIGHT) { hud_prims(k); return; }
+    if (mt.flow == FLOW_MATCH && now == FIGHT) {
+        if (challenge) darkness(k,challenge_darkness());
+        hud_prims(k);
+        return;
+    }
     if (!showing()) return;                       /* another mod's picture */
     tmst_prim_room(k, 1);
     tmst_prim_word(k, 0xe1000600u | FONT_PAGE);
-    tmst_prim_room(k, 3);
-    tmst_prim_word(k, 0x62000000u | PANEL); tmst_prim_word(k, tmst_xy(-128, PANEL_TOP)); tmst_prim_word(k, tmst_xy(624, 480 - PANEL_TOP));
+    if (challenge) {
+        /* Opaque vertical navy gradient over Team Battle's burgundy panel. */
+        tmst_prim_room(k, 8);
+        tmst_prim_word(k, 0x38130402u); tmst_prim_word(k, tmst_xy(-128,PANEL_TOP));
+        tmst_prim_word(k, 0x130402); tmst_prim_word(k, tmst_xy(496,PANEL_TOP));
+        tmst_prim_word(k, 0x451906); tmst_prim_word(k, tmst_xy(-128,480));
+        tmst_prim_word(k, 0x451906); tmst_prim_word(k, tmst_xy(496,480));
+    } else {
+        tmst_prim_room(k, 3);
+        tmst_prim_word(k, 0x62000000u | PANEL); tmst_prim_word(k, tmst_xy(-128, PANEL_TOP)); tmst_prim_word(k, tmst_xy(624, 480 - PANEL_TOP));
+    }
     int inner = 112;
-    flat(k, BANNER, -128, BANNER_TOP, 128, BANNER_H);
-    shaded_band(k, 0, CENTRE_X - inner, BANNER_TOP, BANNER_H, BANNER, 0x000000);
+    uint32_t banner = challenge ? 0xb05014 : BANNER;
+    flat(k, banner, -128, BANNER_TOP, 128, BANNER_H);
+    shaded_band(k, 0, CENTRE_X - inner, BANNER_TOP, BANNER_H, banner, 0x000000);
     flat(k, 0x000000, CENTRE_X - inner, BANNER_TOP, 2 * inner, BANNER_H);
-    shaded_band(k, CENTRE_X + inner, 368, BANNER_TOP, BANNER_H, 0x000000, BANNER);
-    flat(k, BANNER, 368, BANNER_TOP, 128, BANNER_H);
-    font_text(k, "TOURNAMENT MODE", CENTRE_X, 28, 0x808080);
+    shaded_band(k, CENTRE_X + inner, 368, BANNER_TOP, BANNER_H, 0x000000, banner);
+    flat(k, banner, 368, BANNER_TOP, 128, BANNER_H);
+    if (challenge) tmst_title_centred(k, "CHALLENGE MODE", 28, 92, TMST_TITLE_WHITE);
+    else tmst_title_centred(k, "TOURNAMENT MODE", 28, 100, TMST_TITLE_WHITE);
     char line[96];
     if (tm.view == VIEW_LIST || (tm.exiting && tm.view != VIEW_GRID)) {
-        font_line(k, "CHOOSE A TOURNAMENT", CENTRE_X, 262, 1, 3, 5, 0x808080);
+        tmst_title_centred(k, "CHOOSE A TOURNAMENT", 262, 60, TMST_TITLE_WHITE);
         for (int t = 0; t < TMST_TOURNEYS; t++) {
             int y = 288 + t * 32, open = tmst_progress_open(&progress, t), ok = playable(t), chosen = t == tm.sel;
             if (chosen) {                              /* the highlight, see-through red */
@@ -1631,24 +1972,42 @@ static void tournament_prims(TmstPrims *k) {
                 tmst_prim_word(k, 0x62000000u | (open && ok ? 0x2020a0u : 0x302830u));
                 tmst_prim_word(k, tmst_xy(12, y - 3)); tmst_prim_word(k, tmst_xy(344, 31));
             }
-            uint32_t ink = !open ? 0x303030 : !ok ? 0x484848 : chosen ? 0x808080 : 0x686868;
-            font_line(k, tmst_tourney(t)->name, 22, y, 0, 3, 5, ink);
+            int level = !open ? 48 : !ok ? 72 : chosen ? 128 : 104;
+            tmst_title_say_dim(k, tmst_tourney(t)->name, 22, y, 60, TMST_TITLE_GOLD, level);
             snprintf(line, sizeof line, "FINAL BOSS %s", open ? boss_name(t) : "");
-            font_line(k, line, 30, y + 16, 0, 2, 5, open ? 0x585858 : 0x282828);
+            tmst_title_say_dim(k, line, 30, y + 16, 40, TMST_TITLE_WHITE, level);
             const char *state = !open ? "LOCKED" : !ok ? "NOT AVAILABLE" : (progress.won >> t & 1) ? "WON" : "";
-            if (*state) font_line(k, state, 346, y + 2, 2, 1, 2, !open ? 0x2020a0 : !ok ? 0x484848 : 0x30a0c0);
+            if (open && ok && *state) tmst_title_say_dim(k, state, 346 - tmst_title_width(state, 50), y + 2, 50, TMST_TITLE_GOLD, level);
+            else if (*state) font_line(k, state, 346, y + 2, 2, 1, 2, !open ? 0x2020a0 : 0x484848);
         }
     } else if (tm.view == VIEW_GRID && card_open) {      /* the MOVESET card, as the Expanded's */
         int sway = (int)(tm.frames % 60 < 30 ? tm.frames % 60 : 60 - tm.frames % 60) / 8;
-        font_line(k, "MOVESET", CENTRE_X, 266, 1, 3, 5, 0x30a0c0);
-        font_line(k, moves_name(card_id, mt.card_now), CENTRE_X, 300, 1, 1, 1, 0x808080);
+        if (challenge) {
+            tmst_title_centred(k, "MOVESET", 271, 95, TMST_TITLE_GOLD);
+            tmst_title_centred(k, moves_name(card_id, mt.card_now), 312, 80, TMST_TITLE_SILVER);
+            int widest = 0;                    /* the arrows clear of every name, standing still */
+            for (int i = 0; i < moves_count(card_id); i++) {
+                int w = tmst_title_width(moves_name(card_id, i), 80);
+                if (w > widest) widest = w;
+            }
+            widest = widest > 310 ? 155 : widest / 2;
+            say_arrow(k, CENTRE_X - widest - 18 - sway, 321, 1);
+            say_arrow(k, CENTRE_X + widest + 18 + sway, 321, -1);
+            hint_prims(k);
+            return;
+        }
+        tmst_title_centred(k, "MOVESET", 266, 60, TMST_TITLE_GOLD);
+        tmst_title_centred(k, moves_name(card_id, mt.card_now), 300, 100, TMST_TITLE_SILVER);
         tmst_ui_prim_text(k, 14 - sway, 300, "<", 2, 0x3040f0);        /* the UI font's, as tall as the title's line */
         tmst_ui_prim_text(k, 342 + sway, 300, ">", 2, 0x3040f0);
+    } else if (challenge && tm.view == VIEW_GRID) {
+        tmst_title_centred(k, challenge_title(), 271, 95, TMST_TITLE_GOLD);
+        tmst_title_centred(k, "CHOOSE YOUR FIGHTER", 312, 80, TMST_TITLE_SILVER);
     } else if (tm.view == VIEW_GRID) {
-        font_line(k, tmst_tourney(tm.tourney)->name, CENTRE_X, 266, 1, 3, 5, 0x30a0c0);
+        tmst_title_centred(k, tmst_tourney(tm.tourney)->name, 266, 60, TMST_TITLE_GOLD);
         snprintf(line, sizeof line, "FINAL BOSS %s", boss_name(tm.tourney));
-        font_line(k, line, CENTRE_X, 300, 1, 1, 2, 0x808080);
-        font_line(k, "ONLY THE HIGHLIGHTED PLAYERS PARTICIPATE IN THIS TOURNAMENT", CENTRE_X, 330, 1, 2, 5, 0x606060);
+        tmst_title_centred(k, line, 300, 50, TMST_TITLE_WHITE);
+        tmst_title_centred(k, "ONLY THE HIGHLIGHTED PLAYERS PARTICIPATE IN THIS TOURNAMENT", 330, 40, TMST_TITLE_WHITE);
     }
     hint_prims(k);
 }
@@ -1745,15 +2104,15 @@ static void each_textured(uint32_t node, TexturedFn fn) {
         if (cmd >= 0x20 && cmd < 0x40) {
             unsigned verts = cmd & 8 ? 4 : 3, gouraud = (cmd & 0x10) != 0, tex = (cmd & 4) != 0, w = 1;
             int minx = 4096, miny = 4096, maxx = -4096, maxy = -4096;
-            for (unsigned v = 0; v < verts; v++) {
+            if (!tex) w += verts + (gouraud ? verts - 1 : 0);      /* only its size matters */
+            else for (unsigned v = 0; v < verts; v++) {
                 if (v && gouraud) w++;
                 if (i + w <= words) {
                     uint32_t xy = psx_mod_read_word(a + w * 4);
                     int x = vertex_x(xy), y = vertex_y(xy);
                     if (x < minx) minx = x; if (x > maxx) maxx = x; if (y < miny) miny = y; if (y > maxy) maxy = y;
                 }
-                w++;
-                if (tex) w++;
+                w += 2;
             }
             size = w;
             if (tex && i + size - 1 <= words) {
@@ -1813,7 +2172,7 @@ static void capture_icon(uint32_t clut_at, int x, int y, int w, int h, unsigned 
         if (x < cx || x >= cx + CELL_W || y < cy || y >= cy + CELL_H) continue;
         unsigned id = psx_mod_read_half(table + c * 6 + 4) / 4;
         ArtImage im;
-        if (id < STOCK && id != TRUE_OGRE && !art_icon(stock_keys[id]) &&
+        if (id < STOCK && id != TRUE_OGRE && !art_icon_captured(stock_keys[id]) &&
             art_read_texture(walk_tpage, uv >> 16, (int)(uv & 255), (int)(uv >> 8 & 255), w, h, &im)) {
             art_set_icon(stock_keys[id], &im);
             tmst_log("tournament: %s's icon read from the grid", stock_keys[id]);
@@ -1946,13 +2305,13 @@ static void lost_member(uint32_t clut_at, int x, int y, int w, int h, unsigned o
  * 15 x 18 at y 70 on page (832, 0), u 0xF0 v 0xA8, dark palette 0x7F19,
  * lit 0x7F18; P1's from x 151 leftwards, P2's from 202 rightwards, every
  * 14, the first won the innermost). */
-enum { HUD_Y = 24, HUD_W = 10, HUD_H = 16, HUD_ADVANCE = 9, HUD_WHITE = 0x7e16,
+enum { HUD_Y = 24, HUD_W = 10, HUD_H = 16, HUD_ADVANCE = 9, HUD_ROOM = 152, HUD_WHITE = 0x7e16, HUD_YELLOW = 0x7e15, HUD_CENTRE = 87,
        FIGURE_W = 10, FIGURE_H = 24, FIGURE_CLUT = 0x7ed0, FIGURE_LOST = 0x7ed1, MARK_H = 21,
        LAMP_DX = -5, LAMP_DY = 6, LAMP_W = 15, LAMP_H = 18, LAMP_STEP = 14, LAMP_UV = 0xa8f0, LAMP_TPAGE = 0x00d,
        LAMP_DARK = 0x7f19, LAMP_LIT = 0x7f18, LAMPS_MAX = 5,
        FIGHT_FRAMES = 0x800afa4c, BLINK_BIT = 16 };
 static struct {
-    int seen; unsigned frame; int x0, x1; uint32_t tpage, clut;   /* the title; frame: of the list seen */
+    int seen; unsigned frame; int x0, x1; uint32_t tpage, clut, yellow;   /* the title; frame: of the list seen */
     int figure[2]; unsigned figure_frame; int figure_x[2], figure_y, figure_rank;
     int won[2], blink[2]; uint32_t ko_life[2];    /* issue #4: a side's last lamp blinking; the loser's life at the KO */
 } hud;
@@ -1973,9 +2332,21 @@ static void hud_figure(uint32_t clut_at, int x, int y, int w, int h, unsigned op
     for (int v = 0; v < 4; v++) psx_mod_write_word(clut_at - 4 + (uint32_t)v * 8, tmst_xy(-512, -512));
 }
 static void big_letter(uint32_t clut_at, int x, int y, int w, int h, unsigned op);
+/* The Challenge is for one player: the words that ask a second one in (PUSH
+ * P2 START, FREE PLAY, CREDIT, blinking in the yellow palette over the CPU's
+ * bar) go, the Mission's name is there instead (hud_title_prims). */
+static int hud_call(uint32_t clut_at, int y, int w, int h, unsigned op) {
+    unsigned clut = psx_mod_read_word(clut_at) >> 16;
+    if (!challenge || (op & 0xfc) != 0x64 || w != HUD_W || h != HUD_H || y != HUD_Y || clut == HUD_WHITE) return 0;
+    if (hud.yellow != clut) { hud.yellow = clut; tmst_log("tournament: the HUD's yellow palette is %x, page %x", clut, walk_tpage); }
+    hud.tpage = walk_tpage;
+    psx_mod_write_word(clut_at - 4, tmst_xy(-512, -512));
+    return 1;
+}
 static void hud_title(uint32_t clut_at, int x, int y, int w, int h, unsigned op) {
     hud_figure(clut_at, x, y, w, h, op);
     big_letter(clut_at, x, y, w, h, op);
+    if (hud_call(clut_at, y, w, h, op)) return;
     if ((op & 0xfc) != 0x64 || w != HUD_W || h != HUD_H || y != HUD_Y || x >= CENTRE_X ||
         (psx_mod_read_word(clut_at) >> 16) != HUD_WHITE)
         return;
@@ -2052,7 +2423,9 @@ static void big_prims(TmstPrims *k) {
     char head[48]; const char *name = tmst_tourney(tm.tourney)->name, *t = strstr(name, " TOURNAMENT");
     snprintf(head, sizeof head, "%.*s", t ? (int)(t - name) : (int)strlen(name), name);
     const char *lines[2] = {head, t ? "TOURNAMENT" : ""};
+    if (challenge) { lines[0] = "CHALLENGE"; lines[1] = "MODE"; }
     int adv = BIG_ADVANCE * w / BIG_W, gap = BIG_LINE * h / BIG_H, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    tmst_prim_as_game(k, 1);                      /* the arcade HUD's finer letters, as the game's own */
     tmst_prim_room(k, 1);
     tmst_prim_word(k, 0xe1000000u | tpage);
     for (int ln = 0; ln < 2; ln++) {
@@ -2071,6 +2444,7 @@ static void big_prims(TmstPrims *k) {
         }
         if (!*lines[1]) break;
     }
+    tmst_prim_as_game(k, 0);
 }
 
 static void lamp(TmstPrims *k, int x, int y, int lit) {
@@ -2124,20 +2498,44 @@ static void lamp_prims(TmstPrims *k) {
     }
 }
 static void hud_prims(TmstPrims *k) { big_prims(k); }
+/* A line of the HUD's letters centred on cx, narrower when it is longer than
+ * the life bar under it (HUD_ROOM). */
+static void hud_words(TmstPrims *k, const char *s, int cx, uint32_t clut) {
+    int n = (int)strlen(s), full = (n - 1) * HUD_ADVANCE + HUD_W, width = full > HUD_ROOM ? HUD_ROOM : full;
+    int x0 = cx - width / 2;
+    for (int i = 0; i < n; i++) {
+        int x = x0 + i * HUD_ADVANCE * width / full, w = HUD_W * width / full;
+        if (s[i] == '\'') apostrophe(k, x + w / 2 - 1, HUD_Y + 2, clut == HUD_WHITE ? 0xffffff : 0x00c8ff);
+        if (s[i] < 'A' || s[i] > 'Z') continue;
+        uint32_t uv = hud_uv(s[i]);
+        if (width == full) {
+            tmst_prim_room(k, 4);
+            tmst_prim_word(k, 0x65808080u);
+            tmst_prim_word(k, tmst_xy(x, HUD_Y));
+            tmst_prim_word(k, uv | clut << 16);
+            tmst_prim_word(k, tmst_xy(HUD_W, HUD_H));
+            continue;
+        }
+        uint32_t right = uv + HUD_W, low = (uint32_t)HUD_H << 8;
+        if ((uv >> 8 & 255) + HUD_H > 255) low -= 1u << 8;               /* the sheet's last row */
+        tmst_prim_room(k, 9);
+        tmst_prim_word(k, 0x2d808080u);
+        tmst_prim_word(k, tmst_xy(x, HUD_Y));             tmst_prim_word(k, uv | clut << 16);
+        tmst_prim_word(k, tmst_xy(x + w, HUD_Y));         tmst_prim_word(k, right | hud.tpage << 16);
+        tmst_prim_word(k, tmst_xy(x, HUD_Y + HUD_H));     tmst_prim_word(k, uv + low);
+        tmst_prim_word(k, tmst_xy(x + w, HUD_Y + HUD_H)); tmst_prim_word(k, right + low);
+    }
+}
 static void hud_title_prims(TmstPrims *k) {
-    static const char title[] = "TOURNAMENT MODE";
-    if (!hud.seen || hud.frame != tm.frames) return;   /* the HUD not drawn in this list */
-    int n = (int)sizeof title - 1, width = (n - 1) * HUD_ADVANCE + HUD_W, x = (hud.x0 + hud.x1) / 2 - width / 2;
+    /* With the player on the right the game writes no title: the Challenge's
+     * go by the figures under the bars, there in every list of the HUD. */
+    int title = hud.seen && hud.frame == tm.frames;
+    if (!title && !(challenge && hud.tpage && hud.figure_frame == tm.frames)) return;   /* the HUD not drawn in this list */
+    int centre = title ? (hud.x0 + hud.x1) / 2 : HUD_CENTRE;
     tmst_prim_room(k, 1);
     tmst_prim_word(k, 0xe1000000u | hud.tpage);
-    for (int i = 0; i < n; i++, x += HUD_ADVANCE) {
-        if (title[i] < 'A' || title[i] > 'Z') continue;
-        tmst_prim_room(k, 4);
-        tmst_prim_word(k, 0x65808080u);
-        tmst_prim_word(k, tmst_xy(x, HUD_Y));
-        tmst_prim_word(k, hud_uv(title[i]) | hud.clut << 16);
-        tmst_prim_word(k, tmst_xy(HUD_W, HUD_H));
-    }
+    hud_words(k, challenge ? "CHALLENGE MODE" : "TOURNAMENT MODE", centre, HUD_WHITE);
+    if (challenge) hud_words(k, challenge_title(), 2 * CENTRE_X - centre, hud.yellow ? hud.yellow : HUD_YELLOW);
 }
 
 static void grid_visitor(uint32_t node) {
@@ -2152,6 +2550,7 @@ static void grid_visitor(uint32_t node) {
         }
         each_textured(node, capture_vs);
     }
+    if (challenge && tm.active && tm.view == VIEW_LIST && team_grid()) return;
     hide_below_grid(node);
     if (!showing() || !team_grid()) return;
     if (prim_log > 0) each_textured(node, log_textured);
@@ -2161,54 +2560,23 @@ static void grid_visitor(uint32_t node) {
     each_textured(node, grey_icon);
 }
 
-/* A cover screen's canvas is up (show_canvas). */
-static int pic_on;
-/* The buttons under the list or the grid, as the Jukebox draws its own:
- * by the GPU each frame, in screen units, the UI font's SCREEN face
- * (tmst_ui_prim_text: capitals 12 tall, sharp where the renderer draws at
- * a higher resolution) with the pad's symbols among its glyphs, under a
- * rule. No picture of our own: one narrowed for the Expanded's HD faces
- * was too small and soft to read (the user's request, 2026-11-20, as the
- * Jukebox's issue #10). Clear of the list's last line (to 442) and of
- * the screen's visible bottom (468). */
-enum { HINT_X0 = 10, HINT_X1 = 358, HINT_SEP_Y = 444, HINT_Y = 448, C_HINT_LINE = 0x5a4a6a };
-static const uint32_t C_HINT_LABEL = 0xffd8d0c8u, C_HINT_PLAIN = 0xffe8dccfu, C_HINT_CROSS = 0xff7aa7ffu,
-                      C_HINT_CIRCLE = 0xffff6b6bu;
-/* The tint for an ARGB colour (0xBBGGRR, 128 = as the glyph is). */
-static uint32_t hint_tint(uint32_t argb) {
-    uint32_t r = (argb >> 16 & 255) * 128 / 255, g = (argb >> 8 & 255) * 128 / 255, b = (argb & 255) * 128 / 255;
-    return b << 16 | g << 8 | r;
-}
-/* Each an icon (or L2/R2, SELECT) and its label, centred. */
-typedef struct { const char *icon; uint32_t colour; const char *label; } Hint;
-static void hints(TmstPrims *k, const Hint *h, int n) {
-    int w = 0, gap = 12;
-    for (int i = 0; i < n; i++) w += tmst_ui_prim_width(h[i].icon, 1) + 3 + tmst_ui_prim_width(h[i].label, 1);
-    if (n > 1 && w + gap * (n - 1) > HINT_X1 - HINT_X0) gap = (HINT_X1 - HINT_X0 - w) / (n - 1);
-    if (gap < 4) gap = 4;
-    int x = CENTRE_X - (w + gap * (n - 1)) / 2;
-    for (int i = 0; i < n; i++) {
-        x += tmst_ui_prim_text(k, x, HINT_Y, h[i].icon, 1, hint_tint(h[i].colour)) + 3;
-        x += tmst_ui_prim_text(k, x, HINT_Y, h[i].label, 1, hint_tint(C_HINT_LABEL)) + gap;
-    }
-}
+/* The buttons under the list, the grid or the MOVESET card, both modes' alike. */
 static void hint_prims(TmstPrims *k) {
-    flat(k, C_HINT_LINE, HINT_X0, HINT_SEP_Y, HINT_X1 - HINT_X0, 1);
+    uint32_t line = challenge && tm.view == VIEW_GRID ? 0xff9040 : TMST_TITLE_LINE;
     if (tm.view == VIEW_LIST || (tm.exiting && tm.view != VIEW_GRID)) {
-        Hint h[] = {{TMST_UI_ICON_UP TMST_UI_ICON_DOWN, C_HINT_PLAIN, "Choose"}, {TMST_UI_ICON_CROSS, C_HINT_CROSS, "Confirm"},
-                    {TMST_UI_ICON_CIRCLE, C_HINT_CIRCLE, "Exit"}};
-        hints(k, h, 3);
+        const TmstTitleHint h[] = {{"UP / DOWN", 0, "CHOOSE"}, {TMST_UI_ICON_CROSS, TMST_TITLE_CROSS, "CONFIRM"},
+                          {TMST_UI_ICON_CIRCLE, TMST_TITLE_CIRCLE, "EXIT"}};
+        tmst_title_hints(k, line, h, 3);
     } else if (card_open) {
-        Hint h[] = {{TMST_UI_ICON_LEFT_RIGHT, C_HINT_PLAIN, "Change moveset"}, {TMST_UI_ICON_CROSS, C_HINT_CROSS, "Take"},
-                    {TMST_UI_ICON_CIRCLE, C_HINT_CIRCLE, "Back"}};
-        hints(k, h, 3);
+        const TmstTitleHint h[] = {{"LEFT / RIGHT", 0, "CHANGE"}, {TMST_UI_ICON_CROSS, TMST_TITLE_CROSS, "TAKE"},
+                          {TMST_UI_ICON_CIRCLE, TMST_TITLE_CIRCLE, "BACK"}};
+        tmst_title_hints(k, line, h, 3);
     } else {
         /* L2 / R2 switch the Expanded's grid pages; one grid (Unified
          * Character Select), nothing to switch. */
         int pages = tekken3_ttt1_selector_page && tekken3_ttt1_selector_page() >= 0 && !unified();
-        Hint h[] = {{"L2/R2", C_HINT_PLAIN, "Switch character panel"}, {TMST_UI_ICON_CROSS, C_HINT_CROSS, "Select"},
-                    {"SELECT", C_HINT_PLAIN, "Back"}};
-        hints(k, pages ? h : h + 1, pages ? 3 : 2);
+        const TmstTitleHint h[] = {{"L2 / R2", 0, "PAGE"}, {TMST_UI_ICON_CROSS, TMST_TITLE_CROSS, "SELECT"}, {"SELECT", 0, "BACK"}};
+        tmst_title_hints(k, line, pages ? h : h + 1, pages ? 3 : 2);
     }
 }
 static const char *boss_name(int t) {
@@ -2226,13 +2594,103 @@ static void show_panel(void) { tmst_overlay_show_prims(); }
  * the grid nor the loading screen (the stage engine uploads once the fight
  * has begun, measured); where one does (the attract's demo) the picture
  * yields to it, and the black and the text under it show, till the next
- * screen. */
+ * screen. The tournament's lines are not on it: drawn over it from the
+ * title font's cells kept under it (art_letters_begin), as sharp as the
+ * grid's (the canvas has 480 rows; the arcade HUD's own cells of the font
+ * have no place in the half beside it). */
 enum { CANVAS_X = -61, CANVAS_W = 490 };
 static int canvas_borrowed = -1;                 /* the screen it was shown on */
+static struct { int x, y, w, h; } canvas_at;
+static void canvas_letters(TmstPrims *k);
 static void show_canvas(unsigned screen, int x, int y, int w, int h) {
+    const unsigned flags = TMST_OVERLAY_BORROW | TMST_OVERLAY_YIELD;
     if ((int)screen != canvas_borrowed) { tmst_overlay_hide_picture(); canvas_borrowed = (int)screen; }
-    tmst_overlay_show_scaled(art_canvas, ART_W, ART_H, x, y, w, h, TMST_OVERLAY_BORROW | TMST_OVERLAY_YIELD);
+    canvas_at.x = x; canvas_at.y = y; canvas_at.w = w; canvas_at.h = h;
+    if (challenge) tmst_overlay_show_scaled(art_canvas, ART_W, ART_H, x, y, w, h, flags);
+    else tmst_overlay_show_lettered(art_canvas, ART_W, ART_H, x, y, w, h, flags, art_letters_strip(), ART_STRIP_H, canvas_letters);
     pic_on = 1;
+}
+/* A cell of the strip on a rectangle of the screen, in a palette of it. */
+static void strip_cell(TmstPrims *k, int cell, int x, int y, int w, int h, uint32_t colour) {
+    int rows = cell >= ART_CELL_BIG ? ART_BIG_HALF : ART_CELL_H;
+    int rx, ry, px, py, u = art_cell_u(cell);
+    tmst_overlay_raw_at(&rx, &ry);
+    art_letters_palette(colour, &px, &py);
+    uint32_t clut = 0x8000u | (uint32_t)(ry + py) << 6 | (uint32_t)(rx + px) / 16u;
+    uint32_t tpage = (uint32_t)(rx / 64 + u / 256) | (uint32_t)(ry / 256) << 4 | 1u << 11;
+    uint32_t u0 = (uint32_t)(u % 256), u1 = u0 + (uint32_t)art_cell_w(cell), v0 = (uint32_t)(ry % 256), v1 = v0 + (uint32_t)rows;
+    tmst_prim_room(k, 9);
+    tmst_prim_word(k, 0x2f808080u);                      /* raw texture, the shadow's texels half see-through */
+    tmst_prim_word(k, tmst_xy(x, y));         tmst_prim_word(k, u0 | v0 << 8 | clut << 16);
+    tmst_prim_word(k, tmst_xy(x + w, y));     tmst_prim_word(k, u1 | v0 << 8 | tpage << 16);
+    tmst_prim_word(k, tmst_xy(x, y + h));     tmst_prim_word(k, u0 | v1 << 8);
+    tmst_prim_word(k, tmst_xy(x + w, y + h)); tmst_prim_word(k, u1 | v1 << 8);
+}
+/* A letter's cell in the Challenge's metal: its bands of light, as tmst_title_say_dim's. */
+static void strip_metal(TmstPrims *k, int cell, int x, int y, int w, int h, TmstTitleMetal m) {
+    int rx, ry, px, py, u = art_cell_u(cell);
+    tmst_overlay_raw_at(&rx, &ry);
+    art_letters_palette(ART_METAL_INK, &px, &py);
+    uint32_t clut = 0x8000u | (uint32_t)(ry + py) << 6 | (uint32_t)(rx + px) / 16u;
+    uint32_t tpage = (uint32_t)(rx / 64 + u / 256) | (uint32_t)(ry / 256) << 4 | 1u << 11;
+    uint32_t u0 = (uint32_t)(u % 256), u1 = u0 + (uint32_t)art_cell_w(cell), top = (uint32_t)(ry % 256);
+    for (int p = 0; p < TMST_TITLE_BANDS; p++) {
+        uint32_t a = tmst_title_metal(m, tmst_title_bands[p].rgb), b = tmst_title_metal(m, tmst_title_bands[p + 1].rgb);
+        uint32_t v0 = top + (uint32_t)tmst_title_bands[p].v, v1 = top + (uint32_t)tmst_title_bands[p + 1].v;
+        int ya = y + tmst_title_bands[p].v * h / GLYPH_H, yb = y + tmst_title_bands[p + 1].v * h / GLYPH_H;
+        tmst_prim_room(k, 12);
+        tmst_prim_word(k, 0x3c000000u | a); tmst_prim_word(k, tmst_xy(x, ya));     tmst_prim_word(k, u0 | v0 << 8 | clut << 16);
+        tmst_prim_word(k, a);               tmst_prim_word(k, tmst_xy(x + w, ya)); tmst_prim_word(k, u1 | v0 << 8 | tpage << 16);
+        tmst_prim_word(k, b);               tmst_prim_word(k, tmst_xy(x, yb));     tmst_prim_word(k, u0 | v1 << 8);
+        tmst_prim_word(k, b);               tmst_prim_word(k, tmst_xy(x + w, yb)); tmst_prim_word(k, u1 | v1 << 8);
+    }
+}
+/* The kept lines over the picture where it is on the screen, in whole screen
+ * units: each letter as far from the last (but while the picture zooms). */
+static int near_int(double v) { return (int)(v < 0 ? v - .5 : v + .5); }
+static void canvas_letters(TmstPrims *k) {
+    const ArtLine *l;
+    int n = art_lines(&l), zoomed = canvas_at.w != CANVAS_W;
+    for (; n > 0; n--, l++) {
+        double fx = canvas_at.w * l->scale / (CANVAS_W * 100.), fy = canvas_at.h * l->scale / (ART_H * 100.), step = ADVANCE * fx;
+        int len = (int)strlen(l->s), w = near_int(GLYPH_W * fx), h = near_int(GLYPH_H * fy);
+        if (!zoomed) step = (int)step;
+        double x0 = canvas_at.x + (double)l->x * canvas_at.w / ART_W, width = (len - 1) * step + w;
+        int y = near_int(canvas_at.y + (double)l->y * canvas_at.h / ART_H);
+        x0 -= l->align == 1 ? width / 2 : l->align == 2 ? width : 0;
+        if (!zoomed) x0 = near_int(x0);
+        uint32_t ink = l->colour ? art_flat_ink(l->colour) : 0xe8b830, bgr = (ink & 255) << 16 | (ink & 0xff00) | ink >> 16;
+        int d = h / 6 > 2 ? h / 6 : 2, dw = d * 4 / 7 > 1 ? d * 4 / 7 : 1, foot = y + h * 7 / 8 - d;
+        int metal_of = l->colour == ART_GOLD_INK || l->colour == ART_BIG_GOLD ? TMST_TITLE_GOLD :
+                       l->colour == ART_SILVER_INK || l->colour == ART_BIG_SILVER ? TMST_TITLE_SILVER : -1, big = l->colour >= ART_BIG_GOLD;
+        for (int i = 0; i < len; i++) big = big && art_big_cell(l->s[i]) >= 0;
+        if (big) {                                            /* the big letters, about the line's middle */
+            int bh = near_int(h * 13 / 24.) * 2, bw = near_int(bh * .6), gap = near_int(bw * .9);
+            int left = near_int(x0 + width / 2 - ((len - 1) * gap + bw) / 2.);
+            for (int i = 0; i < 2 * len; i++)
+                strip_cell(k, art_big_cell(l->s[i / 2]) + i % 2, left + i / 2 * gap, y + (h - bh) / 2 + i % 2 * (bh / 2), bw, bh / 2, l->colour);
+            continue;
+        }
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < len; i++) {
+                int x = near_int(x0 + i * step), cell = art_letter_cell(l->s[i]);
+                char c = l->s[i];
+                if (cell >= 0) {
+                    if (!pass) strip_cell(k, cell, x + 1, y + (l->scale >= 80 ? 2 : 1), w, h, ART_SHADOW);
+                    else if (metal_of >= 0) strip_metal(k, cell, x, y, w, h, (TmstTitleMetal)metal_of);
+                    else strip_cell(k, cell, x, y, w, h, l->colour);
+                }
+                if (!pass) continue;
+                if (c == ART_CROSS || c == ART_CIRCLE) {          /* over this cell and the next, on the letters' line */
+                    int bh = h * 7 / 6, bw = near_int(bh * (double)CANVAS_W / ART_W);
+                    strip_cell(k, c == ART_CROSS ? ART_CELL_CROSS : ART_CELL_CIRCLE, near_int(x + step - bw / 2.),
+                               y + h - bh, bw, bh, c == ART_CROSS ? ART_CROSS_INK : ART_CIRCLE_INK);
+                } else if (c == '.') tmst_title_mark(k, bgr, bgr, x + 1, foot, dw, d, 0);
+                else if (c == ',') tmst_title_mark(k, bgr, bgr, x + 1, foot, dw, d * 2, 1);
+                else if (c == '\'') tmst_title_mark(k, bgr, bgr, x + w / 2 - 1, y + 1, dw, h / 4, 0);
+                else if (c == '-') tmst_title_mark(k, bgr, bgr, x + w / 8, y + (h - d) / 2, w * 5 / 8, d, 0);
+            }
+    }
 }
 /* The tournament's story (data/tournament/story/<id>.txt), read at its
  * start: 1 when it has one (the T1, T2 and T3 tournaments). */
@@ -2257,6 +2715,7 @@ static void cover_screen(unsigned screen) {
     ScreenProgress s = {&bracket, &screen_roster, tourney, mt.shown, 0, 256, mt.match, (tm.frames / 20 & 1) != 0,
                         TMST_BRACKET_SLOTS, (int)tm.frames, 0, NULL};
     int x = CANVAS_X, y = 0, w = CANVAS_W, h = ART_H;
+    art_letters_begin();
     switch (mt.scr) {
     case SCR_STORY:
         s.next = -1; s.undrawn = 1;
@@ -2308,8 +2767,10 @@ static void cover_screen(unsigned screen) {
         else screen_over(&s);
         break;
     default:
+        art_letters_end();
         return;
     }
+    art_letters_end();
     show_canvas(screen, x, y, w, h);
 }
 
@@ -2334,14 +2795,20 @@ static void close_screen(void) {
     release_wait = tm.exiting;
     tmst_log("tournament: grid closed");
 }
+static void add_rows(void);
 static void tick(void) {
     if (!on) return;
+    add_rows();
     tmst_jukebox_player_tick();                      /* the tournament's piece without the Jukebox (issue #9.2) */
-    tmst_tournament_options_tick();
+    tmst_tournament_options_tick(tournament_on, challenge_on);
     tmst_menu_vblank();
     tmst_overlay_vblank();
     tm.frames++;
     unsigned screen = psx_mod_read_word(SCREEN);
+    drive_rival(challenge && !challenge_side() && mt.flow == FLOW_MATCH && psx_mod_read_word(SCREEN) == FIGHT &&
+                psx_mod_read_half(PHASE) == 8 && tmst_pause_kind() == TMST_PAUSE_NONE);
+    route_right(challenge && challenge_side() && mt.flow == FLOW_MATCH && mt.loading_seen && mt.life_set &&
+                screen == FIGHT && psx_mod_read_word(MODE) == TEAM_BATTLE && !intro.playing);
     /* The Expanded's card starts on Tekken 3's moves again on every main
      * menu (tekken3_native_moves.c, screen MENU), also after a pause's RESET
      * or the list's way out: ours too (issue #14). */
@@ -2351,8 +2818,12 @@ static void tick(void) {
      * from the results, as the game does after a button there. */
     if ((tm.pending || (mt.flow == FLOW_BETWEEN && !tm.active)) && team_grid()) {
         tm.pending = 0; tm.active = 1; tm.view = VIEW_LIST; tm.exiting = 0; card_open = 0; tm.previous = 0xffff; tm.version++; tm.armed = 0;
-        build_roster(); progress_path(); tmst_progress_load(&progress, progress_file);
-        while (tm.sel > 0 && !(tmst_progress_open(&progress, tm.sel) && playable(tm.sel))) tm.sel--;
+        build_roster();
+        if (!challenge) {
+            progress_path();
+            tmst_progress_load(&progress, progress_file);
+            while (tm.sel > 0 && !(tmst_progress_open(&progress, tm.sel) && playable(tm.sel))) tm.sel--;
+        }
         tmst_log("tournament: open (progress %s, won 0x%x)", progress_file[0] ? progress_file : "-", progress.won);
         if (mt.flow == FLOW_BETWEEN && mt.outcome == NEXT_MATCH) {
             tm.view = VIEW_GRID; tm.sel = tm.tourney; mt.step = STEP_SETTLE; mt.step_at = tm.frames; mt.tries = 0;
@@ -2362,19 +2833,51 @@ static void tick(void) {
      * fighter, or (the tournament over) the list. */
     if (mt.flow == FLOW_BETWEEN && tm.active && team_grid() && psx_mod_read_word(block(0)) == CHOOSING) {
         if (mt.outcome == NEXT_MATCH) pick_tick();
+        else if (challenge) {
+            if (mt.confirmed) {
+                end_tournament("back to Challenge Mode");
+                if (mt.outcome != CHOOSE_SIDE) challenge_home();
+                tm.view = VIEW_LIST; tm.armed = 0; tm.previous = 0; tm.version++;
+                if (unified() && tmst_unified_select_set_allowed) tmst_unified_select_set_allowed(NULL);
+            }
+        }
         else if (!tm.exiting) { tmst_log("tournament: done (%s), to the main menu", mt.outcome == QUIT ? "left" : "over"); exit_to_menu(); }
     }
     /* The grid's availability again after the Expanded's VBlank may have
      * written its own (both run each frame, in an order we do not know). */
     if (tm.active && (tm.view == VIEW_LIST || tm.view == VIEW_GRID) && team_grid() &&
         psx_mod_read_word(block(0)) != SIZE_PROMPT)
-        restrict_grid(tm.view == VIEW_LIST ? tm.sel : tm.tourney);
+        restrict_grid(challenge ? TMST_TOURNEY_FREE : tm.view == VIEW_LIST ? tm.sel : tm.tourney);
     /* The fighter chosen (its choice stored, not the empty 88). */
     unsigned choice = psx_mod_read_word(block(0) + B_CHOICES);
-    if (tm.active && tm.view == VIEW_GRID && psx_mod_read_word(block(0) + B_COUNT) == 1 && choice != EMPTY &&
+    /* Fixed duels skip the interactive pick. Seed the existing automatic
+     * repick path, which selects the correct stock, Tag or DR page. */
+    int fixed = challenge && tm.active && tm.view == VIEW_GRID && mt.flow == FLOW_NONE && challenge_player();
+    if (fixed) {
+        int player = roster_find(challenge_player());
+        if (player < 0) {
+            tm.view = VIEW_LIST; tm.armed = 0; tm.version++;
+            return;
+        }
+        int cat, number;
+        unsigned costume = roster[player].costume;
+        if (challenge_wear(&cat, &number)) costume = challenge_costume(&roster[player], cat, number).costume;
+        choice = roster[player].id*4 + costume;
+        mt.want = 0;
+    }
+    if (tm.active && tm.view == VIEW_GRID && (fixed || psx_mod_read_word(block(0) + B_COUNT) == 1) && choice != EMPTY &&
         (choice >> 2) < GUEST_FIRST + GUEST_MAX) {
         if (mt.flow == FLOW_BETWEEN) {
             tm.view = VIEW_PICKED; tm.version++;
+            if (challenge && challenge_player() && choice >> 2 != mt.pick >> 2) {
+                psx_mod_write_word(block(0) + B_COUNT,0);
+                psx_mod_write_word(block(0) + B_CHOICES,EMPTY);
+                psx_mod_write_word(block(0),SIZE_PROMPT);
+                end_tournament("fixed fighter unavailable");
+                tm.view = VIEW_LIST; tm.armed = 0;
+                if (unified() && tmst_unified_select_set_allowed) tmst_unified_select_set_allowed(NULL);
+                return;
+            }
             if (choice != mt.pick) tmst_log("tournament: picked 0x%x again, not 0x%x", choice, mt.pick);
             arm_match();
         } else if (start_bracket(choice >> 2, choice & 3)) {
@@ -2383,14 +2886,11 @@ static void tick(void) {
              * draw, and the player's fighter is picked again after START. */
             psx_mod_write_word(block(0) + B_COUNT, 0); psx_mod_write_word(block(0) + B_CHOICES, EMPTY);
             psx_mod_write_word(block(0), SIZE_PROMPT);       /* where START does nothing (above) */
-            mt.pick = choice; mt.shown = mt.fresh = 0; mt.unlocked = -1;
+            mt.pick = choice;
             mt.key = grid_key; grid_key = 0;
             tmst_log("tournament: the pick's button 0x%04x (issue #14)", mt.key);
             mt.want_now = mt.want;
-            mt.match = tmst_bracket_player_match(&bracket); mt.opponent = tmst_bracket_opponent(&bracket);
-            mt.flow = FLOW_BETWEEN; mt.outcome = NEXT_MATCH; mt.cover = 1; mt.confirmed = 0; mt.previous = 0;
-            mt.story_done = 0; mt.scr = story_load(tm.tourney) ? SCR_STORY : SCR_DRAW;
-            mt.scr_at = tm.frames; mt.step = STEP_SETTLE; mt.step_at = tm.frames; mt.tries = 0;
+            begin_run();
             tmst_log("tournament: the pick held for the draw (0x%x, %s moves)", choice, moves_name(choice >> 2, mt.want));
         } else {
             tm.view = VIEW_PICKED; tm.version++; pic_on = 0; tmst_overlay_hide();
@@ -2425,6 +2925,12 @@ static void tick(void) {
             }
         }
     } else { memset(vs, 0, sizeof vs); memset(vs_check, 0, sizeof vs_check); }
+    static int preloaded;                    /* once per loading screen, its portraits already kept */
+    if (screen != LOADING) preloaded = 0;
+    else if (challenge && mt.flow == FLOW_MATCH && mt.loading_ok && !preloaded) {
+        preloaded = 1;
+        challenge_preload(screen_key(challenge_side() ? mt.opponent : bracket.player));
+    }
     static unsigned room_screen, room_gen;              /* TMST_TOURNAMENT_ROOM: the upper half's free room logged */
     if (getenv("TMST_TOURNAMENT_ROOM") && (screen != room_screen || tmst_compat_high_vram_generation() != room_gen)) {
         room_screen = screen; room_gen = tmst_compat_high_vram_generation();
@@ -2464,26 +2970,44 @@ static void tick(void) {
     static int covered;
     /* The cover is the whole screen: nothing linked after our chain over it
      * (the Expanded's CHARACTER SELECT header showed on the progress screen). */
-    tmst_overlay_cut_tail(mt.cover);
+    int challenge_list = challenge && !mt.cover && showing() && tm.view == VIEW_LIST;
+    int challenge_result = challenge && mt.cover && mt.flow == FLOW_BETWEEN && mt.scr == SCR_END;
+    tmst_overlay_cut_tail(mt.cover || challenge_list);
     if (mt.cover) {
         if (!covered) { tmst_overlay_hide_picture(); pic_on = 0; }
         tmst_overlay_backdrop(1, 0); tmst_overlay_show_prims(); covered = 1;
         /* The loading screen's first frames: black only (no picture there). */
         if (mt.flow == FLOW_MATCH && screen == LOADING) {
             if (pic_on) { tmst_overlay_hide_picture(); pic_on = 0; canvas_borrowed = -1; }
-        } else cover_screen(screen);
+        } else if (!challenge) cover_screen(screen);
+        else if (!challenge_result && pic_on) { tmst_overlay_hide_picture(); pic_on = 0; canvas_borrowed = -1; }   /* RETRY: the result off */
     } else {
         if (covered) {                        /* on the loading screen the primitives go on: its banner */
             covered = 0; canvas_borrowed = -1; tmst_overlay_backdrop(0, 0); pic_on = 0;
             if (mt.flow == FLOW_MATCH && screen == LOADING) tmst_overlay_hide_picture(); else tmst_overlay_hide();
         }
         if (showing()) show_panel();
+        if (challenge && pic_on && !challenge_list) {
+            tmst_overlay_hide_picture(); pic_on = 0; canvas_borrowed = -1;
+        }
         /* The loading screen's VS portraits and the fight's HUD are read in
          * the visitor, which runs while something of ours is drawn. */
         static int watching_vs;
         if (mt.flow == FLOW_MATCH && (screen == LOADING || screen == FIGHT)) { tmst_overlay_show_prims(); watching_vs = 1; }
         else if (watching_vs) { watching_vs = 0; if (!showing()) tmst_overlay_hide(); }
     }
+    if (challenge_list || challenge_result) {
+        static unsigned drawn_version;
+        static int drawn_font, drawn_result;
+        if (!pic_on || !tmst_overlay_visible() || drawn_version != tm.version || drawn_font != art_font_ready() ||
+            drawn_result != challenge_result || canvas_borrowed != (int)screen) {
+            challenge_draw(challenge_result);
+            show_canvas(screen, CANVAS_X, 0, CANVAS_W, ART_H);
+            drawn_version = tm.version; drawn_font = art_font_ready(); drawn_result = challenge_result;
+        }
+    }
+    if (challenge && mt.flow == FLOW_MATCH && screen == FIGHT && !mt.cover &&
+        psx_mod_read_half(PHASE) == 8) challenge_hud();
     static int bench = -1;                    /* the grid's primitives, logged every n-th frame */
     if (bench < 0) { const char *e = getenv("TMST_TOURNAMENT_PRIMLOG"); bench = e && *e ? atoi(e) : 0; }
     prim_log = bench > 0 && showing() && tm.frames % (unsigned)bench == 0;
@@ -2502,7 +3026,7 @@ enum { MUSIC_SELECT = 1, MUSIC_RESULT = 2, MUSIC_RESULTS = 6 };
 static int music(int id) {
     if (!on || mt.flow == FLOW_NONE) return id;
     unsigned screen = psx_mod_read_word(SCREEN);
-    int end = mt.flow == FLOW_BETWEEN && (mt.outcome == CHAMPION || mt.outcome == ELIMINATED);
+    int end = !challenge && mt.flow == FLOW_BETWEEN && (mt.outcome == CHAMPION || mt.outcome == ELIMINATED);
     int quiet = mt.cover && (screen == RESULTS || screen == BOOT_LOADING || screen == FIGHT);
     int to = quiet ? -1 : id;
     if (end && screen == RESULTS && id == MUSIC_RESULTS) to = mt.outcome == CHAMPION ? MUSIC_RESULT : id;
@@ -2511,12 +3035,30 @@ static int music(int id) {
     return to;
 }
 
-static void activate(void) {
-    on = tmst_guard("tmst.tournament", TMST_NEED_ACTIVATION | TMST_NEED_VBLANK | TMST_NEED_GUEST_MEMORY | TMST_NEED_HIGH_VRAM);
-    if (!on) return;
-    menu_row = tmst_menu_add_row_after("TOURNAMENT MODE", TEAM_BATTLE, TEKKEN_FORCE, begin);
-    if (menu_row < 0) tmst_log("tournament: no main-menu row (no room)");
-    tmst_menu_set_colour(menu_row, 0xE8C030);                  /* old gold */
+/* The rows of the features on, once both are known (the first VBlank): the
+ * packages start in their names' order, Challenge Mode's first. */
+static void add_rows(void) {
+    static int added;
+    if (added) return;
+    added = 1;
+    if (tournament_on) {
+        tournament_row = tmst_menu_add_row_after("TOURNAMENT MODE", TEAM_BATTLE, TEKKEN_FORCE, begin);
+        if (tournament_row < 0) tmst_log("tournament: no main-menu row (no room)");
+        else tmst_menu_set_colour(tournament_row, 0xE8C030);                  /* old gold */
+    }
+    if (challenge_on) {
+        challenge_row = tmst_menu_add_row_after("CHALLENGE MODE", TEAM_BATTLE, TEKKEN_FORCE, begin_challenge);
+        if (challenge_row < 0) tmst_log("challenge: no main-menu row (no room)");
+        else tmst_menu_set_colour(challenge_row, 0xB87333);                 /* copper */
+    }
+    menu_row = tournament_on ? tournament_row : challenge_row;
+}
+/* Tournament Mode and Challenge Mode, each its own package: the same fights
+ * and screens under both, set up once. */
+static int start_mode(const char *id) {
+    if (!tmst_guard(id, TMST_NEED_ACTIVATION | TMST_NEED_VBLANK | TMST_NEED_GUEST_MEMORY | TMST_NEED_HIGH_VRAM)) return 0;
+    if (on) return 1;
+    on = 1;
     tmst_input_add_filter(input);
 #if TMST_HAS_CPU_COSTUME
     tmst_costume_add_hook(model_hook);
@@ -2527,7 +3069,11 @@ static void activate(void) {
     tmst_overlay_set_prims(tournament_prims);
     tmst_overlay_prepare();
     tmst_overlay_set_visitor(grid_visitor);
+    return 1;
 }
+static void activate(void) { tournament_on = start_mode("tmst.tournament"); }
+static void activate_challenge(void) { challenge_on = start_mode("tmst.challenge"); }
+static void tick_challenge(void) { if (!tournament_on) tick(); }     /* one tick for both */
 
 /* tmst_core.h: for the Skin Selector, which leaves the tournament's screens
  * alone but its grid. */
@@ -2541,4 +3087,6 @@ int tmst_tournament_grid_state(void) {
 PSX_MOD_CONSTRUCTOR(tmst_register_tournament) {
     (void)psx_mod_register_activation_plugin("tmst.tournament", activate);
     (void)psx_mod_register_vblank_plugin("tmst.tournament", tick);
+    (void)psx_mod_register_activation_plugin("tmst.challenge", activate_challenge);
+    (void)psx_mod_register_vblank_plugin("tmst.challenge", tick_challenge);
 }

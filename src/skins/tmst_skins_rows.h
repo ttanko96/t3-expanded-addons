@@ -46,7 +46,8 @@ extern "C" {
 #endif
 
 enum { TMST_ROW_T3, TMST_ROW_TTT, TMST_ROW_EXTRA, TMST_ROW_LEGACY };
-enum { TMST_SKIN_ROWS_MAX = 16, TMST_SKIN_EXTRAS_MAX = 8, TMST_SKIN_LEGACY_MAX = 3 };
+/* Room for every card of a fighter (local 16: Jarkins 0.4.0 gives Yoshimitsu 12, the old 8 cut 4). */
+enum { TMST_SKIN_EXTRAS_MAX = 128, TMST_SKIN_ROWS_MAX = TMST_SKIN_EXTRAS_MAX + 16, TMST_SKIN_LEGACY_MAX = 3 };
 typedef struct {
     int kind;             /* TMST_ROW_* */
     int number;           /* P1 = 1 ..; EXTRA 1 .. */

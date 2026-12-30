@@ -52,7 +52,7 @@
  * music is silent and the preview plays.
  *
  * The list is drawn by the GPU over the lower part of the grid screen
- * (src/core/tmst_overlay.c's primitives), in the UI font (Fira Sans); the pads
+ * (src/core/tmst_overlay.c's primitives), in the title font; the pads
  * go through our filter (src/core/tmst_input.c) before the game and the
  * Expanded see them. Benches: TMST_JUKEBOX_ROOT (the Expanded's folder),
  * TMST_JUKEBOX_PCM=<raw> (the streamed frames). */
@@ -60,6 +60,7 @@
 #include "tmst_compat.h"
 #include "tmst_ui_font.h"
 #include "tmst_overlay.h"
+#include "tmst_title_font.h"
 #include "tmst_menu.h"
 #include "tmst_input.h"
 #include "tmst_music.h"
@@ -945,44 +946,15 @@ static uint16_t input(int player, uint16_t buttons) {
  * red band over the Team Battle title, a half see-through dark panel over the
  * teams under the grid (the game's primitives there moved out of sight: the
  * team panels, their frames, the size prompt, the name; the full-width
- * backdrop stays and shows through), the category's name in the title font
- * between two swaying arrows with L2 / R2, and under it the list, the hints
- * and the dialog in the UI font (Fira Sans) as GPU primitives (screen_text
- * below). In the grid view (choosing a fighter) the page switch of the
- * Expanded's grid (L2 / R2) stays.
- *
- * The title font: page (832,0) 4 bpp, palette (336,505), cells of 14 x 24
- * from u 172, six to a row: 1..9, A..Z, !. The game draws it every 13 px;
- * a primitive's colour multiplies it (128 = as is). It is the selector's: in
- * VRAM on the selector screens only, where the Jukebox is. */
-enum { CENTRE_X = 184, FONT_PAGE = 832 / 64, FONT_CLUT = (505 << 6) | (336 / 16), FONT_U = 172,
-       GLYPH_W = 14, GLYPH_H = 24, ADVANCE = 13, OUTLINE = 0x101010, ARROW_RED = 0x3040f0,
+ * backdrop stays and shows through), the category's name between two swaying
+ * arrows with L2 / R2, the fighter and its music now, and under them the list
+ * and the dialog, all in the title font, as Tournament Mode's
+ * (tmst_title_font.h); the pad's symbols are the UI font's. In the grid view
+ * (choosing a fighter) the page switch of the Expanded's grid (L2 / R2)
+ * stays. */
+enum { CENTRE_X = 184, FONT_PAGE = 832 / 64, OUTLINE = 0x101010, ARROW_RED = 0x3040f0,
        JB_PANEL_TOP = 256, JB_TITLE_Y = 262, BANNER_TOP = 24, BANNER_H = 32, JB_PANEL = 0x140c10, JB_BANNER = 0x1018a8,
        HIDE_FROM_Y = 256, BACKDROP_W = 300 };
-static int font_glyph(char c) {
-    if (c >= '1' && c <= '9') return c - '1';
-    if (c >= 'A' && c <= 'Z') return 9 + c - 'A';
-    return c == '!' ? 35 : -1;
-}
-static uint32_t font_uv(int i, int du, int dv) {
-    int u = FONT_U + i % 6 * GLYPH_W + du;
-    return (uint32_t)(u > 255 ? 255 : u) | (uint32_t)(i / 6 * GLYPH_H + dv) << 8;
-}
-/* A line of the title font centred on cx, scaled by num/den, tinted. */
-static void font_text(TmstPrims *k, const char *s, int cx, int y, int num, int den, uint32_t tint) {
-    int n = (int)strlen(s), advance = ADVANCE * num / den, w = GLYPH_W * num / den, h = GLYPH_H * num / den;
-    int x = cx - (n * advance + (w - advance)) / 2;
-    for (; *s; s++, x += advance) {
-        int i = font_glyph(*s);
-        if (i < 0) continue;
-        tmst_prim_room(k, 9);
-        tmst_prim_word(k, 0x2c000000u | tint);                      /* textured quad, tinted */
-        tmst_prim_word(k, tmst_xy(x, y)); tmst_prim_word(k, font_uv(i, 0, 0) | (uint32_t)FONT_CLUT << 16);
-        tmst_prim_word(k, tmst_xy(x + w, y)); tmst_prim_word(k, font_uv(i, GLYPH_W, 0) | (uint32_t)FONT_PAGE << 16);
-        tmst_prim_word(k, tmst_xy(x, y + h)); tmst_prim_word(k, font_uv(i, 0, GLYPH_H));
-        tmst_prim_word(k, tmst_xy(x + w, y + h)); tmst_prim_word(k, font_uv(i, GLYPH_W, GLYPH_H));
-    }
-}
 static void triangle(TmstPrims *k, uint32_t colour, int x0, int y0, int x1, int y1, int x2, int y2) {
     tmst_prim_room(k, 4);
     tmst_prim_word(k, 0x20000000u | colour);
@@ -1030,19 +1002,19 @@ static void jukebox_prims(TmstPrims *k) {
     flat(k, 0x000000, CENTRE_X - inner, BANNER_TOP, 2 * inner, BANNER_H);
     shaded_band(k, CENTRE_X + inner, 368, BANNER_TOP, BANNER_H, 0x000000, JB_BANNER);
     flat(k, JB_BANNER, 368, BANNER_TOP, 128, BANNER_H);
-    font_text(k, "JUKEBOX", CENTRE_X, 28, 1, 1, 0x808080);
+    tmst_title_centred(k, "JUKEBOX", 28, 100, TMST_TITLE_WHITE);
     screen_text(k);
     if (!list_view()) return;
     const char *name = cats[jb.cat].name;
-    int n = (int)strlen(name), num = n > 20 ? 1 : 3, den = n > 20 ? 2 : 5;
-    font_text(k, name, CENTRE_X, JB_TITLE_Y, num, den, 0x808080);
+    int size = strlen(name) > 20 ? 50 : 60, wide = tmst_title_width(name, size);
+    tmst_title_centred(k, name, JB_TITLE_Y, size, TMST_TITLE_GOLD);
     if (category_count() > 1) {
-        int half = (n * ADVANCE * num / den) / 2 + 16, ay = JB_TITLE_Y + GLYPH_H * num / den / 2;
+        int half = wide / 2 + 16, ay = JB_TITLE_Y + 24 * size / 200, l2 = tmst_title_width("L2", 50) / 2;
         int t = (int)(jb.frames % 60), sway = (t < 30 ? t : 60 - t) / 8;
         arrow(k, CENTRE_X - half - sway, ay, 1, ARROW_RED);
         arrow(k, CENTRE_X + half + sway, ay, -1, ARROW_RED);
-        font_text(k, "L2", CENTRE_X - half - 30, ay - 6, 1, 2, 0x808080);
-        font_text(k, "R2", CENTRE_X + half + 30, ay - 6, 1, 2, 0x808080);
+        tmst_title_say(k, "L2", CENTRE_X - half - 30 - l2, ay - 6, 50, TMST_TITLE_GOLD);
+        tmst_title_say(k, "R2", CENTRE_X + half + 30 - l2, ay - 6, 50, TMST_TITLE_GOLD);
     }
 }
 
@@ -1098,17 +1070,17 @@ static void hide_below_grid(uint32_t node) {
 
 /* ---- the list, the hints and the dialog ------------------------------------------ */
 /* Drawn by the GPU each frame, in screen units of the 368 x 480 screen, over
- * the panel: the UI font's SCREEN face (tmst_ui_prim_text: capitals 12 tall,
- * two texels to a unit, sharp where the renderer draws at a higher
- * resolution) with the pad's symbols among its glyphs, and flat rectangles.
+ * the panel: the title font (tmst_title_font.h), sharp where the renderer
+ * draws at a higher resolution, the pad's symbols of the UI font
+ * (tmst_ui_prim_text), and flat rectangles.
  * No picture of our own: the roster's HD faces (the Expanded 1.5.1's stock
  * ones too) keep the upper VRAM half, and the text stays as sharp with them
  * (issue #10: a picture narrowed for them was too small and soft to read).
- * The list: two columns of ROWS (cut with an ellipsis to the column); the
+ * The list: two columns of ROWS (31 letters, longer ones cut with dots); the
  * fighter and its music now above it, the buttons under it. */
-enum { X0 = 10, X1 = 358, HEAD_Y = 285, SEP_Y = 302, LIST_Y = 309, PITCH = 18, HINT_SEP_Y = 437, HINT_Y = 443,
-       GRID_TEXT_Y = 304, GRID_HINT_SEP_Y = 384, GRID_HINT_Y = 390, COL_W = (X1 - X0) / COLS, MARK_W = 11,
-       C_LINE = 0x5a4a6a, C_CHOSEN_BAR = 0x222a6b };
+enum { X0 = 10, X1 = 358, HEAD_Y = 285, SEP_Y = 302, LIST_Y = 309, PITCH = 18, HINT_SEP_Y = TMST_TITLE_HINT_TOP,
+       GRID_TEXT_Y = 300, COL_W = (X1 - X0) / COLS, MARK_W = 11,
+       C_LINE = TMST_TITLE_LINE, C_CHOSEN_BAR = 0x222a6b };
 /* The tint for an ARGB colour (0xBBGGRR, 128 = as the glyph is). */
 static uint32_t tint(uint32_t argb) {
     uint32_t r = (argb >> 16 & 255) * 128 / 255, g = (argb >> 8 & 255) * 128 / 255, b = (argb & 255) * 128 / 255;
@@ -1116,43 +1088,30 @@ static uint32_t tint(uint32_t argb) {
 }
 static int say(TmstPrims *k, int x, int y, const char *s, uint32_t argb) { return tmst_ui_prim_text(k, x, y, s, 1, tint(argb)); }
 static int say_w(const char *s) { return tmst_ui_prim_width(s, 1); }
-/* `s` cut with an ellipsis to max_w units. */
-static void fit(const char *s, int max_w, char *out, size_t size) { tmst_ui_fit(&tmst_ui_face_screen, s, max_w * 2, out, size); }
-static void say_fit(TmstPrims *k, int x, int y, const char *s, int max_w, uint32_t argb) {
-    char buf[TITLE + 8];
-    fit(s, max_w, buf, sizeof buf);
-    say(k, x, y, buf, argb);
-}
-static void say_centred(TmstPrims *k, int cx, int y, const char *s, uint32_t argb) { say(k, cx - say_w(s) / 2, y, s, argb); }
 static void rule(TmstPrims *k, int y) { flat(k, C_LINE, X0, y, X1 - X0, 1); }
 
-/* A button line, centred: each an icon (or L2/R2) and its label. */
-typedef struct { const char *icon; uint32_t colour; const char *label; } Hint;
-#define L2_R2 "L2/R2"
-static void hints(TmstPrims *k, int y, const Hint *h, int n) {
-    int w = 0, gap = 12;
-    for (int i = 0; i < n; i++) w += say_w(h[i].icon) + 3 + say_w(h[i].label);
-    if (n > 1 && w + gap * (n - 1) > X1 - X0) gap = (X1 - X0 - w) / (n - 1);
-    if (gap < 4) gap = 4;
-    int x = CENTRE_X - (w + gap * (n - 1)) / 2;
-    for (int i = 0; i < n; i++) {
-        x += say(k, x, y, h[i].icon, h[i].colour) + 3;
-        x += say(k, x, y, h[i].label, 0xffd8d0c8u) + gap;
-    }
-}
-static const uint32_t C_TRIANGLE = 0xff3ecf8eu, C_CIRCLE = 0xffff6b6bu, C_CROSS = 0xff7aa7ffu, C_SQUARE = 0xffff8fd8u,
-                      C_PLAIN = 0xffe8dccfu, C_PLAYING = 0xff57e38bu, C_CURRENT = 0xffffcb83u;
+static const uint32_t C_TRIANGLE = 0xff3ecf8eu, C_CIRCLE = TMST_TITLE_CIRCLE, C_CROSS = TMST_TITLE_CROSS, C_SQUARE = 0xffff8fd8u,
+                      C_PLAYING = 0xff57e38bu, C_CURRENT = 0xffffcb83u;
 
+/* A line's capitals, smaller (`size` to 40) and then cut with dots to `room`; its size. */
+static int fit_line(char *s, int room, int size) {
+    int n = (int)strlen(s);
+    for (char *c = s; *c; c++) *c = (char)toupper((unsigned char)*c);
+    while (size > 40 && tmst_title_width(s, size) > room) size--;
+    while (n > 3 && tmst_title_width(s, size) > room) { s[--n] = 0; memcpy(s + n - 3, "...", 3); }
+    return size;
+}
 static void list_text(TmstPrims *k) {
     Category *c = &cats[jb.cat];
     int cur_cat, cur_sel, chosen_now = current_of(&cur_cat, &cur_sel);
     char head[TITLE + 32];
-    int name_w = say(k, X0, HEAD_Y, jb.name, C_CURRENT);
+    char name[sizeof jb.name];
+    snprintf(name, sizeof name, "%s", jb.name);
+    int name_size = fit_line(name, 170, 50), name_w = tmst_title_say(k, name, X0, HEAD_Y, name_size, TMST_TITLE_GOLD);
     const char *now = cur_cat >= 0 && cur_sel >= 0 ? cats[cur_cat].track[cur_sel].title : "Tekken 3's own";
     snprintf(head, sizeof head, "Now: %s%s", now, chosen_now ? "" : " (default)");
-    char fitted[TITLE + 40];
-    fit(head, X1 - X0 - name_w - 16, fitted, sizeof fitted);
-    say(k, X1 - say_w(fitted), HEAD_Y, fitted, 0xffa89c94u);
+    int now_size = fit_line(head, X1 - X0 - name_w - 10, 50);
+    tmst_title_say(k, head, X1 - tmst_title_width(head, now_size), HEAD_Y, now_size, TMST_TITLE_WHITE);
     rule(k, SEP_Y);
     for (int r = 0; r < ROWS; r++) for (int col = 0; col < COLS; col++) {
         int i = (jb.top + r) * COLS + col;
@@ -1162,12 +1121,15 @@ static void list_text(TmstPrims *k) {
         if (chosen) flat(k, C_CHOSEN_BAR, x - 3, y - 3, COL_W - 4, PITCH);
         if (playing) say(k, x, y, TMST_UI_ICON_PLAY, C_PLAYING);
         else if (current) say(k, x + 1, y + 2, "*", C_CURRENT);
-        say_fit(k, x + MARK_W, y, c->track[i].title, COL_W - MARK_W - 8,
-                playing ? C_PLAYING : chosen ? 0xfffff4e8u : current ? C_CURRENT : 0xffbdb2aau);
+        char title[TITLE];
+        snprintf(title, sizeof title, "%s", c->track[i].title);
+        int size = fit_line(title, COL_W - MARK_W - 8, 42);      /* 31 letters, the most of the titles whole */
+        tmst_title_say_dim(k, title, x + MARK_W, y + 1, size, playing ? TMST_TITLE_GREEN : current && !chosen ? TMST_TITLE_YELLOW :
+                           TMST_TITLE_WHITE, chosen || playing || current ? 128 : 106);
     }
     int rows = ((int)c->count + COLS - 1) / COLS, arrow_x = CENTRE_X - say_w(TMST_UI_ICON_UP) / 2;
     if (jb.top > 0) say(k, arrow_x, SEP_Y - 6, TMST_UI_ICON_UP, 0xfff8d830u);
-    if (jb.top + ROWS < rows) say(k, arrow_x, HINT_SEP_Y - 6, TMST_UI_ICON_DOWN, 0xfff8d830u);
+    if (jb.top + ROWS < rows) say(k, arrow_x, HINT_SEP_Y - 13, TMST_UI_ICON_DOWN, 0xfff8d830u);
 }
 /* The dialog, centred between top and bottom (the rules around the list, or
  * the grid view's lines). */
@@ -1175,41 +1137,38 @@ static void dialog_text(TmstPrims *k, int top, int bottom) {
     int w = 200, h = 66, x = CENTRE_X - w / 2, y = top + (bottom - top - h) / 2;
     flat(k, 0x2921b5, x - 2, y - 2, w + 4, h + 4);
     flat(k, 0x18121c, x, y, w, h);
-    say_centred(k, CENTRE_X, y + 8, jb.asks == ASK_RESET ? "Restore all to default?" : "Save?", 0xfff0e6dau);
-    if (jb.asks == ASK_RESET) say_centred(k, CENTRE_X, y + 24, "Are you sure?", C_CURRENT);
-    static const char *const opt[2] = {"Yes", "No"};
+    tmst_title_centred(k, jb.asks == ASK_RESET ? "RESTORE ALL TO DEFAULT?" : "SAVE?", y + (jb.asks == ASK_RESET ? 7 : 14), 60, TMST_TITLE_WHITE);
+    if (jb.asks == ASK_RESET) tmst_title_centred(k, "ARE YOU SURE?", y + 24, 60, TMST_TITLE_YELLOW);
+    static const char *const opt[2] = {"YES", "NO"};
     for (int i = 0; i < 2; i++) {
         int bw = 64, bx = CENTRE_X - 76 + i * 88, by = y + 42;
         flat(k, i == jb.dialog ? C_CHOSEN_BAR : 0x26202a, bx, by, bw, 18);
-        say_centred(k, bx + bw / 2, by + 3, opt[i], i == jb.dialog ? 0xfffff4e8u : 0xffa89c94u);
+        tmst_title_say_dim(k, opt[i], bx + (bw - tmst_title_width(opt[i], 60)) / 2, by + 2, 60, TMST_TITLE_WHITE, i == jb.dialog ? 128 : 72);
     }
 }
 static void screen_text(TmstPrims *k) {
     if (jb.view == VIEW_GRID) {
-        say_centred(k, CENTRE_X, GRID_TEXT_Y, "Choose a fighter", 0xfff0e6dau);
-        say_centred(k, CENTRE_X, GRID_TEXT_Y + 18, "to pick the music it plays", 0xffa89c94u);
+        tmst_title_centred(k, "CHOOSE A FIGHTER", GRID_TEXT_Y, 80, TMST_TITLE_WHITE);
+        tmst_title_centred(k, "TO PICK THE MUSIC IT PLAYS.", GRID_TEXT_Y + 32, 60, TMST_TITLE_WHITE);
     } else if (list_view()) list_text(k);
-    int grid = !list_view(), hint_y = grid ? GRID_HINT_Y : HINT_Y;
-    rule(k, grid ? GRID_HINT_SEP_Y : HINT_SEP_Y);
+    const uint32_t line = TMST_TITLE_LINE;
     if (jb.view == VIEW_DIALOG) {
-        if (grid) dialog_text(k, GRID_TEXT_Y - 10, GRID_HINT_SEP_Y); else dialog_text(k, SEP_Y, HINT_SEP_Y);
-        Hint keys[] = {{TMST_UI_ICON_LEFT_RIGHT, C_PLAIN, "Choose"}, {TMST_UI_ICON_CROSS, C_CROSS, "Confirm"},
-                       {TMST_UI_ICON_CIRCLE, C_CIRCLE, "Back"}};
-        hints(k, hint_y, keys, 3);
+        dialog_text(k, SEP_Y, HINT_SEP_Y);
+        const TmstTitleHint h[] = {{"LEFT / RIGHT", 0, "CHOOSE"}, {TMST_UI_ICON_CROSS, C_CROSS, "CONFIRM"},
+                                   {TMST_UI_ICON_CIRCLE, C_CIRCLE, "BACK"}};
+        tmst_title_hints(k, line, h, 3);
     } else if (jb.view == VIEW_GRID) {
         /* L2 / R2 switch the Expanded's grid pages (its TTT1 roster); with
          * Unified Character Select on there is one grid, nothing to switch. */
-        Hint h[] = {{L2_R2, C_PLAIN, "Switch character panel"}, {TMST_UI_ICON_CROSS, C_CROSS, "Select"},
-                    {TMST_UI_ICON_SQUARE, C_SQUARE, "Restore all to default"}, {TMST_UI_ICON_CIRCLE, C_CIRCLE, "Exit"}};
+        const TmstTitleHint h[] = {{"L2 / R2", 0, "PAGE"}, {TMST_UI_ICON_CROSS, C_CROSS, "SELECT"},
+                                   {TMST_UI_ICON_SQUARE, C_SQUARE, "RESET ALL"}, {TMST_UI_ICON_CIRCLE, C_CIRCLE, "EXIT"}};
         int pages = tekken3_ttt1_selector_page && tekken3_ttt1_selector_page() >= 0 &&
                     !(tmst_unified_select_active && tmst_unified_select_active());
-        hints(k, hint_y, pages ? h : h + 1, pages ? 4 : 3);
-    } else {
-        Hint all[] = {{L2_R2, C_PLAIN, "Category"}, {TMST_UI_ICON_TRIANGLE, C_TRIANGLE, "Play / Stop"},
-                      {TMST_UI_ICON_CROSS, C_CROSS, "Assign"}, {TMST_UI_ICON_SQUARE, C_SQUARE, "Restore default"},
-                      {TMST_UI_ICON_CIRCLE, C_CIRCLE, "Back"}};
-        int many = category_count() > 1;
-        hints(k, hint_y, many ? all : all + 1, many ? 5 : 4);
+        tmst_title_hints(k, line, pages ? h : h + 1, pages ? 4 : 3);
+    } else {                                     /* L2 and R2 stand beside the category's name */
+        const TmstTitleHint h[] = {{TMST_UI_ICON_TRIANGLE, C_TRIANGLE, "PLAY / STOP"}, {TMST_UI_ICON_CROSS, C_CROSS, "ASSIGN"},
+                                   {TMST_UI_ICON_SQUARE, C_SQUARE, "RESET"}, {TMST_UI_ICON_CIRCLE, C_CIRCLE, "BACK"}};
+        tmst_title_hints(k, line, h, 4);
     }
 }
 

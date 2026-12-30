@@ -12,6 +12,8 @@
  *
  * What comes from the game, read while it is in VRAM, never shipped:
  *   - the title font (the selector's: 1..9, A..Z, !; no 0), from the grid;
+ *     its letters from the arcade HUD's finer cells where the install has
+ *     them (mods/arcade-stages/hud-arcade.bin), in the font's own palette;
  *   - the stock fighters' grid icons (32 x 58), from the grid's own drawing;
  *   - the guests' icon and VS portrait (126 x 252), from their
  *     mods/ttt1/<Key>-T3-ui.jui (Panda's and Tiger's too), or the HD ones
@@ -55,9 +57,47 @@ enum { ART_CROSS = 1, ART_CIRCLE, ART_TRIANGLE, ART_SQUARE };
 #define ART_X ""
 #define ART_O ""
 int art_text(const char *s, int x, int y, int align, int scale, uint32_t colour);
+/* Between art_letters_begin and _end (the tournament's screens) art_text
+ * draws nothing on the canvas: its lines are kept for the caller, who draws
+ * them over the picture by the GPU, sharp at any resolution, from the title
+ * font as 4-bit cells: art_letters_strip's ART_STRIP_H rows of ART_W
+ * halfwords. While the font has not been read art_text draws as ever. */
+typedef struct { char s[128]; int x, y, align, scale; uint32_t colour; } ArtLine;
+enum { ART_LINES = 48, ART_STRIP_H = 32, ART_CELL_H = 24, ART_CELL_W = 20,   /* a cell's room: 12 to a page of 64 halfwords */
+       ART_CELL_CROSS = 36, ART_CELL_CIRCLE = 37, ART_BUTTON_W = 24,
+       ART_CELL_BIG = 38, ART_BIG_W = 32, ART_BIG_HALF = 20 };  /* each two cells: its upper and lower half */
+void art_letters_begin(void);
+void art_letters_end(void);
+int art_lines(const ArtLine **lines);
+const uint16_t *art_letters_strip(void);
+/* A character's cell (-1 none: a space, a mark), its texel in the strip (from
+ * its first page: u over all pages) and its width in texels. */
+int art_letter_cell(char c);
+int art_cell_u(int cell);
+int art_cell_w(int cell);
+/* The cell of c's upper half in the announcements' font (the arcade HUD's 32 x 40; the letters of VS and
+ * CHAMPION only), its lower half's the next; -1 none. */
+int art_big_cell(char c);
+/* A line's palette, 16 halfwords in the strip at (*x, *y): the colour's as
+ * art_text's, ART_SHADOW, a button's (its cell's texel 2 half see-through),
+ * ART_METAL_INK: white in a black edge, for the metals' light over it. A
+ * line's own: the Challenge's gold and silver, and the big letters in them. */
+enum { ART_SHADOW = 0x1000000, ART_CROSS_INK, ART_CIRCLE_INK, ART_METAL_INK,
+       ART_GOLD_INK, ART_SILVER_INK, ART_BIG_GOLD, ART_BIG_SILVER };
+/* Such a line's flat colour, any other's as it is. */
+uint32_t art_flat_ink(uint32_t colour);
+void art_letters_palette(uint32_t colour, int *x, int *y);
+/* Challenge lettering: white with a black stroke, preferring arcade sprites. */
+int art_text_outlined(const char *s, int x, int y, int align, int scale);
+enum ArtLettering { ART_GOLD, ART_SILVER, ART_GREEN, ART_RED, ART_BRONZE };
+void art_label(const char *s, int x, int y, int align, int scale, enum ArtLettering lettering);
+void art_gold_heading(const char *s, int x, int y, int scale);
 int art_text_width(const char *s, int scale);
 
 /* ---- faces ---- */
+/* Register metadata only. A negative stock ID denotes guest assets. */
+void art_register_face(const char *key, int stock_id, int dr);
+int art_icon_captured(const char *key);
 /* The icon (32 x 58 units) and the VS portrait of a roster key, or NULL. */
 const ArtImage *art_icon(const char *key);
 const ArtImage *art_portrait(const char *key);

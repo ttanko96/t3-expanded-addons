@@ -70,6 +70,14 @@
  * byte while the engine's runs, and the engine is handed the Classic's pack
  * with its floor's kind made 1 (NIGHT, followed as a version). None of the
  * stage's own there (drawn() says no): the game's light on the fighters.
+ * Since the Expanded 1.7.0 (its t3_night) the engine draws the Classic's
+ * scenery there too, darkened, under a black sky, as TTT's stages at night;
+ * so Hong Kong's floor and running lights go on (night_blend, night_chase),
+ * its lamps' light on the fighters too, and Tekken 1's
+ * layers are drawn, darkened (tmst_tekken1_night(); local 21).
+ * A BONUS stage has one pack only: since the Expanded 1.7.0 (its t3_night)
+ * the engine draws all of it there, darkened, under a black sky, so its
+ * animations and its storm go on (night_drawn(), 2026-12-29).
  *
  * Unknown in the fight (the loading screen's fighters; tmst_compat): a
  * "wolf_cut" stage's Remake pack for her, stageNNw.ast (its background's
@@ -96,7 +104,7 @@
  * arena held until the fight by the tournament's VBlank
  * (tmst_stage_forced_arena; ours runs only with this part on).
  *
- * Tekken 1 Content's Stages (tmst.tekken1.stages, the user's, 2026-11-19):
+ * Tekken 1 Stages (tmst.tekken1.stages, the user's, 2026-11-19):
  * Tekken 1's 11 stages through the same machinery, their packs
  * (tools/tekken1_stages.py, numbers 50 + Tekken's stage) in
  * mods/t1-stages/classic, our stages 23..33 here (T1_FIRST + Tekken's
@@ -118,6 +126,7 @@
  * TMST_T1_STAGE=N Tekken 1's stage N (0..10), TMST_T2_STAGES_DIR and
  * TMST_T1_STAGES_DIR the folders holding classic/ and remake/. */
 #include "tmst_core.h"
+#include "tmst_overlay.h"
 #include "tmst_compat.h"
 #include "tmst_tournament_stages.h"
 #include "tmst_music.h"
@@ -139,7 +148,7 @@
 #endif
 
 /* Our stages: Tekken 2's 0..22, then Tekken 1's (T1_FIRST + its stage). */
-enum { STAGES = 23, NUMBER0 = 20, T1_STAGES = 11, T1_FIRST = STAGES, ALL_STAGES = STAGES + T1_STAGES };
+enum { STAGES = 23, NUMBER0 = 20, T1_STAGES = 11, T1_FIRST = STAGES, TAKKLE = STAGES + T1_STAGES, DOJO, COLOSSEUM, MOUNTAIN, ALL_STAGES };
 static const char *const names[ALL_STAGES] = {
     "GRAND CANYON", "SZECHWAN FIELDS", "MORNING FIELDS", "NEW YORK CITY", "CHURCH SANCTUARY",
     "HONG KONG ROOFTOP", "PAGODA TEMPLE", "SERENE FOREST", "AKIHABARA", "THE GREAT WALL",
@@ -147,13 +156,16 @@ static const char *const names[ALL_STAGES] = {
     "TAJ MAHAL", "BEACH", "LONDON RUINS", "ARIZONA DESERT", "KOREAN TEMPLE", "ETERNAL DARKNESS",
     "MIRROR DARKNESS",
     "WINDERMERE", "KYOTO", "ACROPOLIS", "STADIUM", "MONUMENT VALLEY", "KING GEORGE ISLAND", "FIJI",
-    "VENEZIA", "ANGKOR WAT", "SZECHWAN", "CHICAGO" };
+    "VENEZIA", "ANGKOR WAT", "SZECHWAN", "CHICAGO", "TAKKLE TOWN'S", "MARSHALL'S DOJO",
+    "COLOSSEUM RUINS", "MOUNTAIN TRAINING GROUNDS" };
+/* The BONUS packs' files, in the order of names[]. */
+static const char *const bonus_files[ALL_STAGES - TAKKLE] = { "takkle-towns", "marshall-laws-dojo", "ogres-colosseum", "mountain-training-grounds" };
 /* The games of ours on the STAGE line. */
-enum { G_T2, G_T1, GAMES };
-static const char *const game_labels[GAMES] = { "TEKKEN 2", "TEKKEN 1" };
-static const char *const game_words[GAMES] = { "tekken2", "tekken1" };
-static int game_of(int stage) { return stage >= T1_FIRST ? G_T1 : G_T2; }
-static const int game_count[GAMES] = { STAGES, T1_STAGES }, game_first[GAMES] = { 0, T1_FIRST };
+enum { G_T2, G_T1, G_BONUS, GAMES };
+static const char *const game_labels[GAMES] = { "TEKKEN 2", "TEKKEN 1", "BONUS" };
+static const char *const game_words[GAMES] = { "tekken2", "tekken1", "bonus" };
+static int game_of(int stage) { return stage >= TAKKLE ? G_BONUS : stage >= T1_FIRST ? G_T1 : G_T2; }
+static const int game_count[GAMES] = { STAGES, T1_STAGES, ALL_STAGES - TAKKLE }, game_first[GAMES] = { 0, T1_FIRST, TAKKLE };
 /* src/tekken1/tmst_tekken1_stages.c: the fight's pack's sky and layers */
 void tmst_tekken1_layers_load(const uint8_t *pack, long size);
 void tmst_tekken1_layers_clear(void);
@@ -214,12 +226,17 @@ FILE *__real_fopen(const char *path, const char *mode);
 FILE *__tmst_chain_fopen(const char *path, const char *mode) { return __real_fopen(path, mode); }
 #endif
 
-static int stages, stages1;              /* the features (Tekken 2's, Tekken 1's), at activation */
+static int stages, stages1;                     /* the features (Tekken 2's, Tekken 1's), at activation */
+static int bonus;                        /* the BONUS stages on (they come with Challenge Mode) */
 static int t2[LINES];                    /* a game of ours on the line (theirs on DEFAULT) */
 static int game[LINES];                  /* which: G_T2, G_T1 */
 static int chosen[LINES] = { -1, -1 };   /* Tekken 2's stage, -1 RANDOM */
 static int chosen1[LINES] = { -1, -1 };  /* Tekken 1's (0..10), -1 RANDOM */
-static int *chosen_of(int line) { return game[line] == G_T1 ? &chosen1[line] : &chosen[line]; }
+static int chosen_bonus[LINES];  /* BONUS indices, as bonus_files[]. */
+static int *chosen_of(int line) {
+    if (game[line] == G_BONUS) return &chosen_bonus[line];
+    return game[line] == G_T1 ? &chosen1[line] : &chosen[line];
+}
 static int on_stage[LINES];              /* its STAGE step */
 static int armed[LINES];                 /* taken on TEKKEN 2: the next fight of that mode */
 static int their_random[LINES];          /* their GAME RANDOM, when the line last showed */
@@ -247,6 +264,7 @@ void tmst_tekken2_extras_load(const uint8_t *pack, long size);
 void tmst_tekken2_extras_clear(void);
 void tmst_tekken2_extras_tick(void);
 int tmst_tekken2_extras_on(void);
+void tmst_tekken2_extras_night(void);
 int tmst_tekken2_extras_light(uint32_t *rgb, int *left, int *frames);
 /* the fight's pack's own: the fighters' light (FDIM's tint, flicker), the
  * running lights */
@@ -285,21 +303,60 @@ static int coll_n, coll_radius;
 static int32_t mirror_at[6];             /* T2MR: radius, angle, width, top, bottom, panels (0: none) */
 static uint8_t mirror_style[20];         /* the Remake's MIRR after its place: the frame, the glow (0: none) */
 static int mirror_styled;
-static struct {
+typedef struct {
     unsigned period, add, frames, count, frame, clock;
     uint16_t at[CHASE_MAX][2];
     uint16_t colours[CHASE_FRAMES][CHASE_MAX][16];
-} chase;
+} Chase;
+/* night_chase: as night_blend below. */
+static Chase chase, night_chase;
+static void chase_load(Chase *t, const uint8_t *o, uint32_t len) {
+    memset(t, 0, sizeof *t);
+    if (!o || len < 8) return;
+    uint16_t h[4]; memcpy(h, o, 8);
+    if (!h[1] || h[1] > CHASE_FRAMES || !h[2] || h[2] > CHASE_MAX || len < 8 + 4u * h[2] + 32u * h[1] * h[2]) return;
+    /* h[3]: the clock's step (0, the packs before issue #12: 1) */
+    t->period = h[0] ? h[0] : 1; t->add = h[3] ? h[3] : 1; t->frames = h[1]; t->count = h[2];
+    memcpy(t->at, o + 8, 4u * h[2]);
+    for (unsigned f = 0; f < h[1]; f++)
+        for (unsigned p = 0; p < h[2]; p++)
+            memcpy(t->colours[f][p], o + 8 + 4u * h[2] + 32u * (f * h[2] + p), 32);
+}
+/* The running lights: the next frame's palettes when its time has come. */
+static void chase_tick(Chase *t) {
+    if (!t->count || (t->clock += t->add) < t->period) return;
+    t->clock -= t->period;
+    t->frame = (t->frame + 1) % t->frames;
+    for (unsigned p = 0; p < t->count; p++)
+        (void)psx_mod_gpu_high_vram_upload(t->at[p][0], t->at[p][1], 16, 1, t->colours[t->frame][p]);
+}
 /* T2BL (issue #12): Tekken 2's palette blend (its program's 0x80082424, the
  * table at 0x800A3010: Hong Kong's 0x7B04 towards 0x7B09): each frame
  * f = ((cos(clock) * 4096 + 4096) / 2) / 4 (0..1024, the clock 4096 a turn),
  * then clock += add; the colours from..to of each palette A + (((B - A) * f
  * + 512) >> 10), 5 bits a channel. */
-static struct {
+typedef struct {
     unsigned count, from, to, add, clock;
     uint16_t at[BLEND_MAX][2];
     uint16_t a[BLEND_MAX][16], b[BLEND_MAX][16];
-} blend;
+} Blend;
+/* night_blend: the Classic's, whichever version is chosen, its palettes'
+ * places those of the pack the engine holds in the dark arena (local 21). */
+static Blend blend, night_blend;
+/* A pack's T2BL: u16 palettes, from, to, add; each palette (u16 x, y), A[16], B[16]. */
+static int blend_load(Blend *t, const uint8_t *o, uint32_t len) {
+    memset(t, 0, sizeof *t);
+    if (!o || len < 8) return 0;
+    uint16_t h[4]; memcpy(h, o, 8);
+    if (!h[0] || h[0] > BLEND_MAX || h[1] > h[2] || h[2] >= 16 || len < 8 + 68u * h[0]) return 0;
+    t->count = h[0]; t->from = h[1]; t->to = h[2]; t->add = h[3];
+    for (unsigned p = 0; p < h[0]; p++) {
+        memcpy(t->at[p], o + 8 + 68u * p, 4);
+        memcpy(t->a[p], o + 12 + 68u * p, 32);
+        memcpy(t->b[p], o + 44 + 68u * p, 32);
+    }
+    return 1;
+}
 /* Hong Kong's lamps on the fighters: as in Tekken 2, the floor's orange and
  * teal light falls on them from below, the colour the floor has turned to
  * (blend_tick()'s f, 0 the orange palette A, 1024 the teal B; -1 none yet).
@@ -388,6 +445,10 @@ static void our1_path(const char *name, char *out, size_t size) {
 /* Our stage's pack (Tekken 1's in its own folder, by its own number). */
 static void pack_path(int version_dir, int stage, char *out, size_t size) {
     char name[64];
+    if (game_of(stage) == G_BONUS) {
+        snprintf(out, size, "%smods/bonus-stages/%s.ast", base_dir(), bonus_files[stage - TAKKLE]);
+        return;
+    }
     int t1 = game_of(stage) == G_T1;
     snprintf(name, sizeof name, "%s/stage%02d.ast", version_words[version_dir], t1 ? stage - T1_FIRST : stage);
     if (t1) our1_path(name, out, size);
@@ -411,9 +472,44 @@ static int version_made_of(int g, int v) {
     }
     return made[g][v] > 0;
 }
+/* A BONUS stage is switched on and its pack is there (cached): Ogre's
+ * Colosseum's only with the player's tekken3.zip. */
+static int bonus_made(int s) {
+    static signed char made[ALL_STAGES - TAKKLE];
+    if (!bonus) return 0;
+    if (!made[s]) {
+        char path[1100];
+        pack_path(REMAKE, TAKKLE + s, path, sizeof path);
+        made[s] = there(path) ? 1 : -1;
+    }
+    return made[s] > 0;
+}
+static int bonus_count(void) {
+    int n = 0;
+    for (int s = 0; s < game_count[G_BONUS]; s++) n += bonus_made(s);
+    return n;
+}
+/* ... and unlocked by the Challenge's medal points (its REWARDS page). The STAGE
+ * line shows a locked one as LOCKED and does not take it, RANDOM leaves it out;
+ * a Gauntlet is fought on its own stage all the same (tmst_fixed_stage_ready). */
+extern int tmst_bonus_stage_open(int stage) __attribute__((weak));    /* src/tournament/tmst_tournament.c */
+static int bonus_open(int s) { return bonus_made(s) && (!tmst_bonus_stage_open || tmst_bonus_stage_open(s)); }
+/* The open ones, in order; how many. */
+static int bonus_opened(int out[ALL_STAGES - TAKKLE]) {
+    int n = 0;
+    for (int s = 0; s < game_count[G_BONUS]; s++) if (bonus_open(s)) out[n++] = s;
+    return n;
+}
+/* A BONUS choice whose pack is there: s, else the next one step on. */
+static int bonus_at(int s, int step) {
+    int count = game_count[G_BONUS];
+    for (int i = 0; i < count && !bonus_made(s); i++) s = (s + step + count) % count;
+    return s;
+}
 static int version_made(int v) { return version_made_of(G_T2, v); }
 /* The version drawn for the fight's game: REMAKE's (PERFORMANCE's) packs only once they exist. */
 static int drawn_version_of(int g) {
+    if (g == G_BONUS) return REMAKE;
     int v = g == G_T1 ? version1 : version;
     return remake_like(v) && version_made_of(g, v) ? v : CLASSIC;
 }
@@ -475,9 +571,8 @@ static int wolf_pack(int v, int stage, char *out, size_t size) {
 /* Our pack of Tekken 2's stage as arena n's (loaded.ast): the engine checks
  * that the header's number is the arena it asked for. NIGHT: the Classic's,
  * its floor (FLOR's first halfword, the kind) lit round each fighter, as the
- * PS1's dark arena lights its own; nothing else of it is drawn there (the
- * PS1's stage routine, after which the engine draws the far background,
- * never runs in the dark arena: its black TILE stays). */
+ * PS1's dark arena lights its own; its scenery darkened by the engine since
+ * the Expanded 1.7.0, not drawn before it. */
 static FILE *hand_over(int stage, int n, int held_as, const char *mode) {
     char from[1100], to[1100];
     long size = 0;
@@ -490,6 +585,14 @@ static FILE *hand_over(int stage, int n, int held_as, const char *mode) {
     uint32_t len = 0;
     uint8_t *flor = held_as == NIGHT ? (uint8_t *)section(b, size, "FLOR", &len) : NULL;
     if (flor && len >= 8) { int16_t kind = NIGHT_KIND; memcpy(flor, &kind, 2); }
+    if (held_as == NIGHT) {
+        len = 0;
+        const uint8_t *o = section(b, size, "T2BL", &len);
+        (void)blend_load(&night_blend, o, len);
+        len = 0;
+        o = section(b, size, "T2CH", &len);
+        chase_load(&night_chase, o, len);
+    }
     /* Tekken 1's: its floor ours (src/tekken1/tmst_tekken1_stages.c), the
      * engine's cells without quads (FLOR's counts, after its tiles, their
      * quarters, their order and its corners: 0) */
@@ -658,6 +761,7 @@ static void save(void) {
         if (chosen1[i] >= 0) snprintf(stage1, sizeof stage1, "%d", chosen1[i]);
         fprintf(f, "%s %s %s\n", line_words[i], t2[i] ? "on" : "off", stage);
         fprintf(f, "%s-game %s\n", line_words[i], game_words[game[i]]);
+        fprintf(f, "%s-bonus %d\n", line_words[i], chosen_bonus[i]);
         fprintf(f, "%s-t1 %s\n", line_words[i], stage1);
     }
     fprintf(f, "version %s\n", version_words[version]);
@@ -681,10 +785,13 @@ static void load(void) {
         if (n == 2 && !strcmp(key, "version")) version = version_of(a, VERSIONS);
         if (n == 2 && !strcmp(key, "t1version")) version1 = version_of(a, T1_VERSIONS);
         for (int i = 0; n == 2 && i < LINES; i++) {
-            char k1[24], k2[24];
+            char k1[24], k2[24], kb[24];
+            snprintf(kb, sizeof kb, "%s-bonus", line_words[i]);
+            if (!strcmp(key, kb)) { int s = atoi(a); chosen_bonus[i] = s > 0 && s < game_count[G_BONUS] ? s : 0; }
             snprintf(k1, sizeof k1, "%s-game", line_words[i]);
             snprintf(k2, sizeof k2, "%s-t1", line_words[i]);
-            if (!strcmp(key, k1)) game[i] = !strcmp(a, "tekken1") ? G_T1 : G_T2;
+            if (!strcmp(key, k1)) for (int g = 0; g < GAMES; g++)
+                if (!strcmp(a, game_words[g])) game[i] = g;
             if (!strcmp(key, k2)) { int s = atoi(a); chosen1[i] = !strcmp(a, "random") || s < 0 || s >= T1_STAGES ? -1 : s; }
         }
         if (n == 2 && !strcmp(key, "stages") && !option_forced) option = option_of(a);
@@ -702,23 +809,40 @@ static void load(void) {
  * there, the engine's Tekken 3 path up. */
 static int game_ready(int g) {
     if (!tekken3_arcade_stages_source_ready(TEKKEN3_STAGE_T3)) return 0;
-    if (g == G_T2 ? !stages || !tmst_tekken2_on() : !stages1 || !tmst_tekken1_on()) return 0;
+    if (g == G_BONUS && !bonus_count()) return 0;
+    if (g == G_T2 && (!stages || !tmst_tekken2_on())) return 0;
+    if (g == G_T1 && !stages1) return 0;
     if (!version_made_of(g, CLASSIC)) return 0;
     load();
+    if (g == G_BONUS) for (int i = 0; i < LINES; i++) chosen_bonus[i] = bonus_at(chosen_bonus[i], 1);
     return 1;
 }
 /* Either. */
-static int ready(void) { return game_ready(G_T2) || game_ready(G_T1); }
+static int ready(void) { return game_ready(G_T2) || game_ready(G_T1) || game_ready(G_BONUS); }
 /* Tekken 1's stages can be drawn: the Tekken 1 Tournament's (src/tournament/tmst_tournament.c). */
 int tmst_tekken1_stages_ready(void) { return game_ready(G_T1); }
+/* A Challenge's own stage (TMST_TSTAGE_*, its number) is switched on and can be drawn. */
+int tmst_fixed_stage_ready(int kind, int stage) {
+    const char *t = getenv("TEKKEN3_STAGES_TTT");
+    switch (kind) {
+    case TMST_TSTAGE_T2: return game_ready(G_T2);
+    case TMST_TSTAGE_T1: return game_ready(G_T1);
+    case TMST_TSTAGE_TTT: return tekken3_arcade_stages_source_ready(TEKKEN3_STAGE_TTT) || (t && *t == '1');
+    case TMST_TSTAGE_BONUS: return game_ready(G_BONUS) && bonus_made(stage);
+    }
+    return 1;
+}
 
 static int pick(int count) {
     draw ^= draw << 13; draw ^= draw >> 7; draw ^= draw << 17;
     return (int)(draw % (uint64_t)count);
 }
 /* A line's stage (of its game; -1 RANDOM) by name. */
+/* The line's choice cannot be taken: a locked BONUS stage. */
+static int line_locked(int line) { return game[line] == G_BONUS && !bonus_open(chosen_bonus[line]); }
 static const char *line_stage_name(int line) {
     int s = *chosen_of(line);
+    if (line_locked(line)) return "LOCKED";
     return s < 0 ? "RANDOM" : names[game_first[game[line]] + s];
 }
 
@@ -783,31 +907,10 @@ static void fight_extras(void) {
     o = section(b, size, "MIRR", &len);
     if (o && len >= 24 + 17) { memcpy(mirror_style, o + 24, len - 24 < 20 ? len - 24 : 20); mirror_styled = 1; }
     o = section(b, size, "T2CH", &len);
-    if (o && len >= 8) {
-        uint16_t h[4]; memcpy(h, o, 8);
-        if (h[1] && h[1] <= CHASE_FRAMES && h[2] && h[2] <= CHASE_MAX && len >= 8 + 4u * h[2] + 32u * h[1] * h[2]) {
-            /* h[3]: the clock's step (0, the packs before issue #12: 1) */
-            chase.period = h[0] ? h[0] : 1; chase.add = h[3] ? h[3] : 1; chase.frames = h[1]; chase.count = h[2];
-            memcpy(chase.at, o + 8, 4u * h[2]);
-            for (unsigned f = 0; f < h[1]; f++)
-                for (unsigned p = 0; p < h[2]; p++)
-                    memcpy(chase.colours[f][p], o + 8 + 4u * h[2] + 32u * (f * h[2] + p), 32);
-        }
-    }
-    /* T2BL: u16 palettes, from, to, add; each palette (u16 x, y), A[16], B[16] */
+    chase_load(&chase, o, len);
     o = section(b, size, "T2BL", &len);
-    if (o && len >= 8) {
-        uint16_t h[4]; memcpy(h, o, 8);
-        if (h[0] && h[0] <= BLEND_MAX && h[1] <= h[2] && h[2] < 16 && len >= 8 + 68u * h[0]) {
-            blend.count = h[0]; blend.from = h[1]; blend.to = h[2]; blend.add = h[3];
-            for (unsigned p = 0; p < h[0]; p++) {
-                memcpy(blend.at[p], o + 8 + 68u * p, 4);
-                memcpy(blend.a[p], o + 12 + 68u * p, 32);
-                memcpy(blend.b[p], o + 44 + 68u * p, 32);
-            }
-            tmst_log("tekken2: %s's lamps (orange, teal) from below on the fighters", names[fight]);
-        }
-    }
+    if (blend_load(&blend, o, len))
+        tmst_log("tekken2: %s's lamps (orange, teal) from below on the fighters", names[fight]);
     o = section(b, size, "T2SN", &len);
     if (o && len >= 8) {
         uint16_t h[2]; memcpy(h, o, 4);
@@ -875,6 +978,18 @@ static int drawn(void) {
            !psx_mod_read_byte(NO_STAGE) &&
            psx_mod_read_word(SCREEN) == FIGHT;
 }
+/* Our pack held for True Ogre's fight (NIGHT), in it now. */
+static int night_held(void) {
+    return our_fight() && dark() && held_arena == T2_ARENA && held == fight &&
+           held_version == NIGHT && !psx_mod_read_byte(NO_STAGE) && psx_mod_read_word(SCREEN) == FIGHT;
+}
+/* A BONUS stage drawn darkened in True Ogre's fight: the pack held is its own
+ * (NIGHT only its floor's kind), so its animations' places are too. Not
+ * Tekken 2's and Tekken 1's: there the Classic's pack, not the version's
+ * whose animations are loaded. */
+static int night_drawn(void) { return night_held() && game_of(fight) == G_BONUS; }
+/* For src/tekken2/tmst_tekken2_extras.c: the thunder of Colosseum Ruins. */
+int tmst_tekken2_colosseum(void) { return fight == COLOSSEUM; }
 /* For src/tekken2/tmst_tekken2_mirror.c: the mirror's place while our pack
  * with one is drawn. */
 int tmst_tekken2_mirror(int32_t at[6]) {
@@ -894,8 +1009,11 @@ int tmst_tekken2_extras_wanted(void) { return tmst_tekken2_extras_on() && drawn(
 int tmst_tekken2_drawn(void) { return drawn(); }
 /* ... a Tekken 1 pack, drawn now (src/tekken1/tmst_tekken1_stages.c). */
 int tmst_tekken1_drawn(void) { return fight >= 0 && game_of(fight) == G_T1 && drawn(); }
+/* ... or in True Ogre's fight: its layers darkened, the floor the engine's (local 21). */
+int tmst_tekken1_night(void) { return night_held() && game_of(fight) == G_T1; }
 /* ... a Remake pack, drawn now (src/tekken2/tmst_tekken2_anchor.c). */
 int tmst_tekken2_remake_drawn(void) { return drawn() && remake_like(held_version); }
+int tmst_tekken2_takkle_drawn(void) { return fight == TAKKLE && drawn(); }
 int32_t tmst_tekken2_fixed_period(void) { return fixed_period; }
 /* ... and its walls: the shapes (6 halfwords each), their count, the fighters' radius (cm). */
 const int16_t *tmst_tekken2_walls(int *n, int *radius) {
@@ -915,7 +1033,7 @@ int __wrap_tekken3_stage_ttt_stage(void) { return our_fight() ? -1 : __real_tekk
  * none): the source, the TTT stage (-1), the arena loaded; held until the
  * fight. */
 enum { TTT_UNKNOWN = 14, TTT_EDDY_A = 13, TTT_LAST_ARENA = 12, OGRE_ARENA = 6, EDDY_ARENA = 10 };
-static int forced_mode = -1, forced_source, forced_ttt, forced_arena, forced_held;
+static int forced_mode = -1, forced_source, forced_ttt, forced_arena, forced_held, forced_music = -1;
 static int option_mode = -1;             /* the fight's stage GAME OPTION's STAGES row's (TEKKEN 2, RANDOM's lot): its mode */
 static char option_key[32];              /* ... and the fighter who brought it (its music, issue #40) */
 static void force(unsigned mode, int kind, int stage, const char *whose) {
@@ -937,16 +1055,59 @@ int tmst_stage_forced_arena(void) {
     if (screen == FIGHT || screen == MENU) forced_held = 0;
     return forced_mode >= 0 && forced_held ? forced_arena : -1;
 }
+int tmst_stage_forced_music(void) { return tmst_stage_forced_arena() >= 0 ? forced_music : -1; }
+
+/* VS Mode+'s START (2026-12-29): the fight's stage drawn among every stage
+ * there is, as the STAGE line's GAME RANDOM: Tekken 3's 24, TTT's 15 with
+ * its packs, ours with each part on, the BONUS ones unlocked. The line's own
+ * choice is neither read nor changed (their part is asked for a mode without
+ * a line, so it holds no arena of its own), and the line may be off (GAME
+ * OPTION's STAGE SELECT). Tekken 3's and TTT's as the Expanded's catalogue
+ * has them (src/tekken3_stage_select.c t3_stages, ttt_stages): the arena, the
+ * piece; TTT's plays its own over it. TMST_VSPLUS_STAGE=<lot> (tests). */
+enum { MODE_WITHOUT_LINE = 2 };          /* Team Battle */
+static const struct { uint8_t arena, music; } vs_t3[THEIR_T3] = {
+    { 0, 0x07 }, { 0, 0x13 }, { 1, 0x08 }, { 1, 0x12 }, { 2, 0x0b }, { 2, 0x16 }, { 3, 0x0e }, { 4, 0x0d },
+    { 5, 0x09 }, { 6, 0x15 }, { 6, 0x1b }, { 7, 0x0e }, { 7, 0x10 }, { 8, 0x10 }, { 9, 0x0c }, { 9, 0x18 },
+    { 9, 0x17 }, { 10, 0x0f }, { 10, 0x1c }, { 11, 0x0a }, { 12, 0x11 }, { 12, 0x14 }, { 13, 0x1a }, { 14, 0x19 } };
+static const uint8_t vs_ttt_music[THEIR_TTT] = {        /* by TTT's stage number */
+    0x07, 0x08, 0x0b, 0x0e, 0x0d, 0x09, 0x15, 0x0e, 0x10, 0x0c, 0x0f, 0x0a, 0x14, 0x0f, 0x15 };
+static void vsplus_stage(unsigned mode) {
+    static int seeded;
+    if (!seeded) { seeded = 1; draw ^= (uint64_t)time(NULL) * 0x9e3779b97f4a7c15u; if (!draw) draw = 1; }
+    int open[ALL_STAGES - TAKKLE];
+    int ttt = tekken3_arcade_stages_source_ready(TEKKEN3_STAGE_TTT) ? THEIR_TTT : 0;
+    int t2n = game_ready(G_T2) ? STAGES : 0, t1n = game_ready(G_T1) ? T1_STAGES : 0;
+    int bonuses = game_ready(G_BONUS) ? bonus_opened(open) : 0, lots = THEIR_T3 + ttt + t2n + t1n + bonuses;
+    const char *e = getenv("TMST_VSPLUS_STAGE");
+    int lot = e && *e ? atoi(e) % lots : pick(lots);
+    tmst_log("vs-plus: START draws the stage, lot %d of %d (T3 %d, TTT %d, T2 %d, T1 %d, bonus %d)", lot, lots,
+             THEIR_T3, ttt, t2n, t1n, bonuses);
+    if (lot < THEIR_T3) { force(mode, TMST_TSTAGE_T3, vs_t3[lot].arena, "VS Mode Plus's"); forced_music = vs_t3[lot].music; return; }
+    lot -= THEIR_T3;
+    if (lot < ttt) { force(mode, TMST_TSTAGE_TTT, lot, "VS Mode Plus's"); forced_music = vs_ttt_music[lot]; return; }
+    lot -= ttt;
+    fight = lot < t2n ? lot : lot < t2n + t1n ? T1_FIRST + lot - t2n : TAKKLE + open[lot - t2n - t1n];
+    fight_mode = (int)mode; moving = line_fight = 1;
+    fight_extras();
+    tmst_log("tekken2: VS Mode Plus's fight on %s's %s", game_labels[game_of(fight)], names[fight]);
+}
 
 /* From the routine that picks the fight's arena (0x8004F3B0), each fight. */
 void __wrap_tekken3_stage_select_fight(unsigned mode) {
-    __real_tekken3_stage_select_fight(mode);
-    fight = fight_mode = -1; moving = 0; line_fight = 0; forced_mode = -1; forced_held = 0; option_mode = -1;
+    int drawn = mode == VS && tmst_vsplus_random_stage();
+    __real_tekken3_stage_select_fight(drawn ? MODE_WITHOUT_LINE : mode);
+    fight = fight_mode = -1; moving = 0; line_fight = 0; forced_mode = -1; forced_held = 0; forced_music = -1; option_mode = -1;
+    if (drawn) { armed[LINE_VS] = 0; vsplus_stage(mode); return; }
     int tournament_stage, tournament = tmst_tournament_fight_stage(mode, &tournament_stage);
     if (tournament == TMST_TSTAGE_T3 || tournament == TMST_TSTAGE_TTT) { force(mode, tournament, tournament_stage, "tournament"); return; }
     if (!ready() || (tournament == TMST_TSTAGE_T2 && !game_ready(G_T2)) || (tournament == TMST_TSTAGE_T1 && !game_ready(G_T1))) {
         if (tournament == TMST_TSTAGE_T2) tmst_log("tekken2: tournament fight, Tekken 2's stages off: the system's stage");
         if (tournament == TMST_TSTAGE_T1) tmst_log("tekken2: tournament fight, Tekken 1's stages off: the system's stage");
+        return;
+    }
+    if (tournament == TMST_TSTAGE_BONUS && (!game_ready(G_BONUS) || !bonus_made(tournament_stage))) {
+        tmst_log("tekken2: tournament fight, that Bonus stage is not there: the system's stage");
         return;
     }
     int line = mode == VS ? LINE_VS : mode == PRACTICE ? LINE_PRACTICE : -1, stage = -1, theirs = 0;
@@ -957,7 +1118,8 @@ void __wrap_tekken3_stage_select_fight(unsigned mode) {
     else if (e && *e && game_ready(G_T2)) { stage = atoi(e) % STAGES; line_fight = getenv("TMST_T2_LINE") != NULL; }
     else if (tournament == TMST_TSTAGE_T2) stage = tournament_stage;
     else if (tournament == TMST_TSTAGE_T1) stage = T1_FIRST + tournament_stage;      /* the Tekken 1 Tournament's draw */
-    else if (line >= 0 && armed[line] && game_ready(game[line])) {
+    else if (tournament == TMST_TSTAGE_BONUS) stage = TAKKLE + tournament_stage;    /* a Gauntlet's */
+    else if (line >= 0 && armed[line] && game_ready(game[line]) && !line_locked(line)) {
         int g = game[line], s = *chosen_of(line);
         stage = game_first[g] + (s >= 0 ? s : pick(game_count[g]));
         line_fight = 1;
@@ -969,9 +1131,11 @@ void __wrap_tekken3_stage_select_fight(unsigned mode) {
             int n = THEIR_T3 + (tekken3_arcade_stages_source_ready(TEKKEN3_STAGE_TTT) || (t && *t == '1') ? THEIR_TTT : 0);
             /* Tekken 1's 11 among them too (issue #33), each game's with its part on */
             int t2 = game_ready(G_T2) ? STAGES : 0, t1 = game_ready(G_T1) ? T1_STAGES : 0;
-            int lot = pick(n + t2 + t1);
+            int open[ALL_STAGES - TAKKLE];
+            int lot = pick(n + t2 + t1 + (game_ready(G_BONUS) ? bonus_opened(open) : 0));
             if (lot < t2) stage = lot;
             else if (lot < t2 + t1) stage = T1_FIRST + lot - t2;
+            else if (lot >= t2 + t1 + n) stage = TAKKLE + open[lot - (t2 + t1 + n)];
             if (stage >= 0) theirs = line_fight = 1;
         }
     }
@@ -980,10 +1144,10 @@ void __wrap_tekken3_stage_select_fight(unsigned mode) {
     fight = stage; fight_mode = (int)mode; moving = 1;
     fight_extras();
     tmst_log("tekken2: mode %u fight on %s's %s (stage %d, %s, arena %d)%s%s", mode,
-             game_of(stage) == G_T1 ? "Tekken 1" : "Tekken 2", names[stage], stage - game_first[game_of(stage)],
+             game_labels[game_of(stage)], names[stage], stage - game_first[game_of(stage)],
              version_words[drawn_version()], T2_ARENA,
              theirs ? ", their GAME RANDOM" : line >= 0 && *chosen_of(line) < 0 && !(e && *e) ? ", RANDOM" : "",
-             tournament == TMST_TSTAGE_T2 || tournament == TMST_TSTAGE_T1 ? ", the tournament's" : "");
+             tournament != TMST_TSTAGE_NONE ? ", the tournament's" : "");
 }
 /* The same arena for the guests' correction (src/tekken3_ttt1_roster.c) and
  * the STAGES row's decision (Tekken 3's stage there: nothing moved). */
@@ -994,6 +1158,7 @@ int __wrap_tekken3_stage_select_arena(void) {
 /* ... and none of their drawn stage's music (their GAME RANDOM's lot ours):
  * the fighter's. */
 int __wrap_tekken3_stage_select_music(void) {
+    if (forced_mode >= 0 && forced_held && forced_music >= 0) return forced_music;
     return fight >= 0 && moving ? -1 : __real_tekken3_stage_select_music();
 }
 
@@ -1009,7 +1174,14 @@ int __wrap_tekken3_stage_select_music(void) {
 int tmst_tekken2_fight_music(const char **key, const char **cat, const char **name) {
     if (!line_fight || fight < 0 || fight >= ALL_STAGES || psx_mod_read_word(MODE) != (uint32_t)fight_mode) return 0;
     int arcade = tmst_music_version() == TMST_MUSIC_ARCADE;
-    if (game_of(fight) == G_T1) {
+    if (game_of(fight) == G_BONUS) {
+        *key = "bonus-stage";
+        /* the mountain's: Tekken 1's Staff Roll, the console's only (the user's, 2026-12-29) */
+        *cat = fight == MOUNTAIN ? "t1-console" : "t5dr";
+        *name = fight == MOUNTAIN ? "t1-music-12.bgm" : fight == TAKKLE ? "t5dr-matsuri.bgm" :
+                /* the dojo's: Hall of Fate (the user's, 2026-12-29) */
+                fight == DOJO ? "t5dr-staff-roll.bgm" : "t5dr-haikyo.bgm";
+    } else if (game_of(fight) == G_T1) {
         *key = "t1-stage";
         *cat = arcade ? "t1-arcade" : "t1-console";
         *name = tmst_t1_stage_music(fight - T1_FIRST, arcade);
@@ -1307,18 +1479,27 @@ uint16_t __wrap_tekken3_stage_select_input(int player, uint16_t buttons) {
             else set_t2(line, 0, 0, p);
         } else if ((edges & PAD_DOWN) || (line == LINE_PRACTICE && (edges & (PAD_CROSS | PAD_START)))) {
             on_stage[line] = 1; keep = edges & (PAD_DOWN | PAD_CROSS | PAD_START);
-        } else if (edges & (PAD_CROSS | PAD_START)) armed[line] = 1;           /* VS: their take */
+        } else if (edges & (PAD_CROSS | PAD_START)) {                          /* VS: their take */
+            int open[ALL_STAGES - TAKKLE];           /* BONUS on a locked stage: its first open one, none: no take */
+            if (line_locked(line) && bonus_opened(open)) { chosen_bonus[line] = open[0]; save(); }
+            if (line_locked(line)) keep = edges & (PAD_CROSS | PAD_START);
+            else armed[line] = 1;
+        }
     } else if (t2[line]) {                           /* STAGE: RANDOM, then the game's stages */
         int count = game_count[game[line]], *c = chosen_of(line);
         if (edges & (PAD_LEFT | PAD_RIGHT)) {
             int s = *c + 1 + (edges & PAD_LEFT ? -1 : 1);
-            *c = (s + count + 1) % (count + 1) - 1;
+            if (game[line] == G_BONUS) *c = bonus_at((s + count - 1) % count, edges & PAD_LEFT ? -1 : 1);
+            else *c = (s + count + 1) % (count + 1) - 1;
             keep = edges & (PAD_LEFT | PAD_RIGHT);
             tmst_log("tekken2: P%u sets the %s stage to %s", p + 1, line ? "Practice" : "VS", line_stage_name(line));
             save();
         } else if (edges & (PAD_UP | PAD_CIRCLE | PAD_SELECT)) {
             on_stage[line] = 0; keep = edges & (PAD_UP | PAD_CIRCLE | PAD_SELECT);
-        } else if (edges & (PAD_CROSS | PAD_START)) armed[line] = 1;           /* their take, on DEFAULT */
+        } else if (edges & (PAD_CROSS | PAD_START)) {
+            if (line_locked(line)) keep = edges & (PAD_CROSS | PAD_START);     /* LOCKED: nothing happens */
+            else armed[line] = 1;                    /* their take, on DEFAULT */
+        }
         else keep = edges & PAD_DOWN;
     } else if (at_default && (edges & PAD_LEFT) && n) {   /* their DEFAULT back to the last of ours */
         set_t2(line, 1, on[n - 1], p); keep = PAD_LEFT;
@@ -1330,7 +1511,7 @@ uint16_t __wrap_tekken3_stage_select_input(int player, uint16_t buttons) {
         __real_tekken3_stage_select_line(&label, &name, &arrows) == kind && !strcmp(label, "GAME") &&
         !strcmp(name, "DEFAULT"))
         set_t2(line, 1, on[0], p);
-    if (armed[line]) tmst_log("tekken2: P%u takes %s's %s for %s", p + 1, game[line] == G_T1 ? "Tekken 1" : "Tekken 2",
+    if (armed[line]) tmst_log("tekken2: P%u takes %s's %s for %s", p + 1, game_labels[game[line]],
                               line_stage_name(line), line ? "Practice" : "VS");
     return out;
 }
@@ -1342,6 +1523,52 @@ int __wrap_tekken3_stage_select_line(const char **label, const char **name, int 
     if (!on_stage[line]) *name = game_labels[game[line]];
     else { *label = game_labels[game[line]]; *name = line_stage_name(line); }
     return kind;
+}
+
+/* ---- the apostrophes of the line's names (MARSHALL'S DOJO) ----
+ *
+ * The title font has none, so the Expanded's band leaves the letter's room
+ * empty: ours goes there, over the band (the add-on's packets come after it),
+ * in the orange of the name's letters. The places are the band's
+ * (src/tekken3_native_moves.c stage_packet and text_in: the name's row in VS
+ * and Practice, centred, 3/5 of the font's 13 a letter, 14 x 24). */
+enum { BAND_X = 184, BAND_VS_Y = 356, BAND_PRACTICE_Y = 270, BAND_ADVANCE = 7, BAND_W = 8, BAND_COLOUR = 0x00a5ff /* BGR */ };
+static int band_marks(const char **name) {           /* the band is open on such a name: its kind */
+    const char *label = NULL; int arrows;
+    *name = NULL;
+    int kind = __wrap_tekken3_stage_select_line(&label, name, &arrows);
+    return kind && *name && strchr(*name, '\'') ? kind : 0;
+}
+static void band_prims(TmstPrims *k) {
+    const char *name;
+    if (!psx_mod_game_started()) return;
+    int kind = band_marks(&name);
+    if (!kind) return;
+    int x = BAND_X - ((int)strlen(name) * BAND_ADVANCE + BAND_W - BAND_ADVANCE) / 2;
+    int y = kind - 1 == LINE_VS ? BAND_VS_Y : BAND_PRACTICE_Y;
+    for (const char *s = name; *s; s++, x += BAND_ADVANCE)
+        for (int edge = 1; *s == '\'' && edge >= 0; edge--) {      /* a stroke in a black edge */
+            tmst_prim_room(k, 3);
+            tmst_prim_word(k, 0x60000000u | (edge ? 0 : BAND_COLOUR));
+            tmst_prim_word(k, tmst_xy(x + BAND_W / 2 - 1 - edge, y + 1 - edge));
+            tmst_prim_word(k, tmst_xy(2 + 2 * edge, 4 + 2 * edge));
+        }
+}
+/* Our packets from the first such name until the screen is left (hidden with
+ * the band, another mod's on the same screen would miss a frame). */
+static void band_tick(unsigned screen) {
+    static unsigned on_screen; static int showing;
+    static int short_lists;                          /* the grids' lists are short ones, as for the COSTUME panel */
+    const char *name;
+    int marks = band_marks(&name) != 0;
+    if (marks || short_lists) tmst_overlay_short_lists(marks);
+    short_lists = marks;
+    if (marks) { showing = 1; on_screen = screen; }
+    else if (showing && screen != on_screen) {
+        showing = 0;
+        if (!tmst_overlay_visible()) tmst_overlay_hide();
+    }
+    if (showing) { tmst_overlay_vblank(); tmst_overlay_show_prims(); }
 }
 
 /* ---- every VBlank ---- */
@@ -1488,7 +1715,7 @@ static void sunset_light(CPUState *cpu) {
  * T2SN sunset's light instead where there is one. */
 void tmst_tekken2_lamp_light(CPUState *cpu) {
     if (sun.count && drawn()) { sunset_light(cpu); return; }
-    if (!blend.count || blend_f < 0 || !drawn()) return;
+    if (blend_f < 0 || !(drawn() ? blend.count : night_blend.count && night_held())) return;
     int arena = (int16_t)psx_mod_read_half(ARENA);
     if (arena < 0 || arena > 17) return;
     uint32_t e = LIGHT_TABLE + LIGHT_ENTRY * (uint32_t)arena;
@@ -1513,7 +1740,8 @@ void tmst_tekken2_lamp_light(CPUState *cpu) {
  * switch's arena, read by the engine this very frame. */
 void tmst_tekken2_stage_entry(void) {
     /* the T2AN animations: once a frame of the stage, not in the pause */
-    if (anims && drawn() && !psx_mod_read_word(PAUSED))
+    int night = night_drawn();
+    if (anims && (night || drawn()) && !psx_mod_read_word(PAUSED))
         for (unsigned i = 0; i < anims; i++) {
             if (++anim[i].clock < anim[i].period) continue;
             anim[i].clock = 0;
@@ -1522,7 +1750,8 @@ void tmst_tekken2_stage_entry(void) {
                                                anim[i].pixels + (size_t)f * anim[i].w * anim[i].h);
         }
     /* the extras' palettes and rounds (not in the pause: theirs) */
-    if (tmst_tekken2_extras_on() && drawn()) tmst_tekken2_extras_tick();
+    if (tmst_tekken2_extras_on() && (night || drawn())) tmst_tekken2_extras_tick();
+    if (night) tmst_tekken2_extras_night();
     if (sun.count && drawn()) sunset_tick();         /* T2SN's sunset */
     tmst_tekken1_layers_tick();                      /* Tekken 1's effects: a frame of the stage */
     switch_now();
@@ -1550,24 +1779,24 @@ static void light_tick(void) {
 }
 
 /* T2BL's frame (issue #12): Tekken 2's 0x80082424 and 0x80087164 */
-static void blend_tick(void) {
-    long c = lround(cos(TAU * (double)(blend.clock & 0xFFF) / 4096.0) * 4096.0);
+static int blend_tick(Blend *t) {
+    long c = lround(cos(TAU * (double)(t->clock & 0xFFF) / 4096.0) * 4096.0);
     int f = (int)((c + 4096) / 2 / 4);
-    blend_f = f;                                     /* the lamps' mix on the fighters */
-    blend.clock += blend.add;
-    for (unsigned p = 0; p < blend.count; p++) {
+    t->clock += t->add;
+    for (unsigned p = 0; p < t->count; p++) {
         uint16_t out[16];
-        memcpy(out, blend.a[p], sizeof out);
-        for (unsigned i = blend.from; i <= blend.to; i++) {
+        memcpy(out, t->a[p], sizeof out);
+        for (unsigned i = t->from; i <= t->to; i++) {
             uint16_t col = 0;
             for (int ch = 0; ch < 15; ch += 5) {
-                int a = blend.a[p][i] >> ch & 31, d = (blend.b[p][i] >> ch & 31) - a;
+                int a = t->a[p][i] >> ch & 31, d = (t->b[p][i] >> ch & 31) - a;
                 col |= (uint16_t)(((a + ((d * f + 512) >> 10)) & 31) << ch);
             }
             out[i] = col ? col : 0x0421;            /* never the see-through black (the packs' rule) */
         }
-        (void)psx_mod_gpu_high_vram_upload(blend.at[p][0], blend.at[p][1], 16, 1, out);
+        (void)psx_mod_gpu_high_vram_upload(t->at[p][0], t->at[p][1], 16, 1, out);
     }
+    return f;
 }
 
 static void tick(void) {
@@ -1576,6 +1805,7 @@ static void tick(void) {
     light_tick();
     unsigned screen = psx_mod_read_word(SCREEN);
     if (screen == OPTIONS) menu();
+    band_tick(screen);
     option_tick(screen);
     if (screen == MENU) fight = -1;
     if (moving && screen == FIGHT) moving = 0;
@@ -1590,14 +1820,16 @@ static void tick(void) {
         switch_to = -1;
     }
     if (!checked) { checked = 1; fight_start(); }
-    /* Hong Kong's running lights: the next frame's palettes */
-    if (chase.count && drawn() && (chase.clock += chase.add) >= chase.period) {
-        chase.clock -= chase.period;
-        chase.frame = (chase.frame + 1) % chase.frames;
-        for (unsigned p = 0; p < chase.count; p++)
-            (void)psx_mod_gpu_high_vram_upload(chase.at[p][0], chase.at[p][1], 16, 1, chase.colours[chase.frame][p]);
+    /* Hong Kong's running lights and floor; the floor's f the lamps' mix on
+     * the fighters. True Ogre's fight the same (local 21), with the Classic
+     * pack's places. */
+    if (drawn()) {
+        chase_tick(&chase);
+        if (blend.count) blend_f = blend_tick(&blend);
+    } else if (night_held()) {
+        chase_tick(&night_chase);
+        if (night_blend.count) blend_f = blend_tick(&night_blend);
     }
-    if (blend.count && drawn()) blend_tick();
 }
 
 /* Tekken 1's part (tmst.tekken1.stages): the same machinery, its VBlank this
@@ -1624,7 +1856,20 @@ static void activate(void) {
     }
 }
 
+/* Challenge Mode's stages (tmst.challenge.stages), all of bonus_files[]: they
+ * come with the mode. The tick theirs with both disc packages off. */
+static void activate_bonus(void) {
+    if (!tmst_guard("tmst.challenge.stages", TMST_NEED_ACTIVATION | TMST_NEED_VBLANK | TMST_NEED_HIGH_VRAM)) return;
+    bonus = 1;
+    tmst_overlay_set_prims(band_prims);
+    tmst_overlay_prepare();
+    for (int s = 0; s < game_count[G_BONUS]; s++) if (bonus_made(s)) { tmst_jukebox_player_on("Bonus stages"); break; }
+}
+static void tick_bonus(void) { if (!stages && !stages1) tick(); }
+
 PSX_MOD_CONSTRUCTOR(tmst_register_tekken2_stages) {
+    (void)psx_mod_register_activation_plugin("tmst.challenge.stages", activate_bonus);
+    (void)psx_mod_register_vblank_plugin("tmst.challenge.stages", tick_bonus);
     (void)psx_mod_register_activation_plugin("tmst.tekken2.stages", activate);
     (void)psx_mod_register_vblank_plugin("tmst.tekken2.stages", tick);
     (void)psx_mod_register_activation_plugin("tmst.tekken1.stages", activate1);
@@ -1636,15 +1881,19 @@ PSX_MOD_CONSTRUCTOR(tmst_register_tekken2_stages) {
 int tmst_tekken2_mirror(int32_t at[6]) { (void)at; return 0; }
 int tmst_tekken2_mirror_style(uint8_t style[20]) { (void)style; return 0; }
 int tmst_tekken2_extras_wanted(void) { return 0; }
+int tmst_tekken2_colosseum(void) { return 0; }
 int tmst_tekken2_ground(uint8_t rgb[3]) { (void)rgb; return 0; }
 int tmst_tekken2_drawn(void) { return 0; }
 int tmst_tekken1_drawn(void) { return 0; }
+int tmst_tekken1_night(void) { return 0; }
 int tmst_tekken2_remake_drawn(void) { return 0; }
+int tmst_tekken2_takkle_drawn(void) { return 0; }
 int32_t tmst_tekken2_fixed_period(void) { return 0; }
 const int16_t *tmst_tekken2_walls(int *n, int *radius) { *n = *radius = 0; return NULL; }
 void tmst_tekken2_stage_entry(void) {}
 void tmst_tekken2_lamp_light(CPUState *cpu) { (void)cpu; }
 int tmst_stage_forced_arena(void) { return -1; }
+int tmst_stage_forced_music(void) { return -1; }
 int tmst_tekken2_fight_music(const char **key, const char **cat, const char **name) {
     (void)key; (void)cat; (void)name; return 0;
 }
@@ -1657,8 +1906,10 @@ static void activate1(void) {
     if (tmst_guard("tmst.tekken1.stages", TMST_NEED_ACTIVATION))
         tmst_log("tekken1: this Expanded has no stage engine to draw them, Tekken 1 stages off");
 }
+static void activate_bonus(void) { (void)tmst_guard("tmst.challenge.stages", TMST_NEED_ACTIVATION); }
 
 PSX_MOD_CONSTRUCTOR(tmst_register_tekken2_stages) {
+    (void)psx_mod_register_activation_plugin("tmst.challenge.stages", activate_bonus);
     (void)psx_mod_register_activation_plugin("tmst.tekken2.stages", activate);
     (void)psx_mod_register_activation_plugin("tmst.tekken1.stages", activate1);
 }
@@ -1697,7 +1948,7 @@ void __wrap_func_800826E8(CPUState *cpu) {
     /* a lightning flash adds its light, fading over its frames (the Remake's LGHT) */
     uint32_t rgb; int left, frames;
     if ((cpu->pc == 0 || cpu->pc == 0x800826e8u) && cpu->gpr[31] >= 0x80039c00u && cpu->gpr[31] < 0x8003a400u &&
-        tmst_tekken2_extras_light(&rgb, &left, &frames) && drawn())
+        tmst_tekken2_extras_light(&rgb, &left, &frames) && (drawn() || night_drawn()))
         for (int k = 0; k < 3; k++) {
             int v = (int)cpu->gpr[4 + k] + (int)((rgb >> (8 * k)) & 0xFF) * left / frames;
             cpu->gpr[4 + k] = (uint32_t)(v > 255 ? 255 : v);
@@ -1723,7 +1974,7 @@ void __tmst_chain_func_80049848(CPUState *cpu) { __real_func_80049848(cpu); }
 void __wrap_func_80049848(CPUState *cpu) {
 #ifdef TMST_HAS_STAGE_ENGINE
     uint8_t was = 0;
-    if ((cpu->pc == 0 || cpu->pc == 0x80049848u) && (stages || stages1) && (was = psx_mod_read_byte(DARK_ARENA)) != 0 &&
+    if ((cpu->pc == 0 || cpu->pc == 0x80049848u) && (stages || stages1 || bonus) && (was = psx_mod_read_byte(DARK_ARENA)) != 0 &&
         our_fight() && ready()) {
         switch_now();
         dark_call = 1;

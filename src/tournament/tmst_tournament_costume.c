@@ -98,6 +98,21 @@ TmstCostume tmst_costume_guest_cat(int cat, int number, unsigned have, int extra
     return c;
 }
 
+TmstCostume tmst_costume_row(int cat, int number, const char *who, int guest, TmstHasVariant has, void *ctx, unsigned have) {
+    unsigned n = number >= 1 && number <= 3 ? (unsigned)number - 1 : 0;
+    if (guest) {                                                      /* the n-th it has: Tetsujin's P2 is his third */
+        for (unsigned k = 0; k < 3; k++) if ((have | 1) >> k & 1 && !n--) return (TmstCostume){-1, k, 0, -1};
+        return (TmstCostume){-1, 0, 0, -1};
+    }
+    int own = !strcmp(who, "anna") || !strcmp(who, "mokujin");         /* theirs start with Tekken 3's */
+    int v = cat == TMST_CAT_TTT ? (int)n : own ? (int)n : RP + (int)n;
+    if (!strcmp(who, "panda")) v = cat == TMST_CAT_TTT ? LK : RK;                  /* Kuma's kick models alone are Panda */
+    else if (cat == TMST_CAT_TTT && own) v = !strcmp(who, "anna") ? RK : RP;       /* their only one of TTT1's own */
+    else if (cat == TMST_CAT_TTT && n == 2) v = has_v(has, ctx, 7) ? 7 : LP;       /* the random cell's (Xiaoyu's green) */
+    if (has_v(has, ctx, v)) return (TmstCostume){v, variant_costume(v), 0, -1};
+    return (TmstCostume){-1, !strcmp(who, "panda") ? 1 : !strcmp(who, "tiger") ? 2 : n, 1, -1};
+}
+
 int tmst_costume_boss(int t, const char *who, int *cat, int *number) {
     static const struct { int t; const char *who; int cat, number; } bosses[] = {
         {TMST_TOURNEY_T1, "heihachi", TMST_CAT_LEGACY, 3},

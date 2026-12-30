@@ -19,6 +19,9 @@ enum { TMST_INPUT_ORDER_ROUTING = 20,    /* VS Mode+: player 1's pad playing pla
        TMST_INPUT_ORDER_DEFAULT = 50 };
 int tmst_input_add_filter(TmstInputFilter filter);
 int tmst_input_add_filter_at(TmstInputFilter filter, int order);
+/* One filter after the whole chain, the Expanded's too: what the game reads
+ * (VS Mode+'s random draw, whose presses no panel or card may take). */
+void tmst_input_set_last(TmstInputFilter filter);
 /* The whole chain for `player` (ours, then the Expanded's), as the runtime
  * runs it for a pad it reads: for buttons handed to a slot without a pad
  * (tmst_compat_pad_set), which the runtime never filters. */

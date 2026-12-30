@@ -52,6 +52,8 @@ void tmst_camera_hide_fighters(int on);
 void tmst_camera_hide_ball_hud(int on);
 /* Free off: everything the game's again (see above). */
 void tmst_camera_restore(void);
+/* Nonzero while free. */
+int tmst_camera_is_free(void);
 /* Every VBlank, from the VBlank plugin of the mod that uses it. */
 void tmst_camera_vblank(void);
 /* The fighters' midpoint (x, z) and their height (y). */

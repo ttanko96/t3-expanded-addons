@@ -3,7 +3,7 @@ id = "tmst.jukebox"
 version = "1.0.0"
 name = "Jukebox"
 author = "TMST"
-description = "Each fighter's music, chosen from all the music this install has: a JUKEBOX row at the end of the main menu opens the Team Battle grid, where every fighter gets a piece from the Tekken 3 disc (Console and Arcade) and, with Tekken 2 Content's Music on, Tekken 1 and Tekken 2 music. Restart after toggling this package."
+description = "Choose the music each fighter brings to a fight."
 license = "PolyForm-Noncommercial-1.0.0"
 resolver = "declarative"
 save_compatibility = "shared"
@@ -15,7 +15,7 @@ exe_sha256 = "fbda8b68e5799dbef4af39a161783bc670c15b0aa0e87dce65e210717da19b8c"
 [[feature]]
 id = "jukebox"
 name = "Jukebox"
-description = "JUKEBOX at the end of the main menu: pick each fighter's music (L2/R2 category, TRIANGLE preview, CROSS assign, SQUARE default, CIRCLE back; on leaving, SAVE?). A fighter with a choice plays it in its fights."
+description = "JUKEBOX in the main menu: give each fighter its own music. In a fight you hear your opponent's.\n\n- Tekken 3: always there\n- Tekken 1 and 2: switch on Tekken 2 Content and its Music setting\n- Tekken 5 DR: add Tekken 5 DR Content in the Expanded's setup\n- Tekken Tag: comes with the Expanded's TTT music\n\nControls: L2 / R2 category, TRIANGLE preview, CROSS assign, SQUARE default."
 group = "TMST"
 default_enabled = false
 

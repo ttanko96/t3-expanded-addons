@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tekken 1 Content's Stages, Classic: the 11 Tekken (1) stages as packs the
+"""Tekken 1 Stages, Classic: the 11 Tekken (1) stages as packs the
 Expanded's stage engine reads (src/tekken3_arcade_stages.c, its Tekken 3
 path), from the player's Tekken PlayStation disc (tools/tekken1_disc.py,
 remembered by the add-on's setup in workspace/tekken1-disc.json) into

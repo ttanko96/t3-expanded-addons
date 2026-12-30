@@ -7,7 +7,7 @@ Each step is a function in STEPS: it checks whether its output is current
 Steps: the Python modules the tools need (numpy, Pillow), the Tekken 2 disc
 (checked and remembered), the Jukebox's Tekken 2 (and Tekken 1) music from it,
 the Tekken 2 stages from it (the Classic's packs, the Remake's pictures and packs), the
-Tekken 1 disc and the Tekken 1 stages from it, the Jukebox's TTT console and arcade music, then its title lists, then Tournament
+Tekken 1 disc and the Tekken 1 stages from it, the BONUS stages, the Jukebox's TTT console and arcade music, then its title lists, then Tournament
 Mode's portraits of the stock fighters from the Tekken 3 disc, the Skin Selector's Tekken 3
 models, the Legacy Costume Pack's costumes from the TTT1 import. Then the game is
 built again with the add-on (dev/build.py).
@@ -440,7 +440,7 @@ def tekken2_stages() -> None:
 
 
 def tekken1_stages() -> None:
-    """Tekken 1 Content's Stages, Classic (tools/tekken1_stages.py), from the
+    """Tekken 1 Stages, Classic (tools/tekken1_stages.py), from the
     Tekken 1 disc its step kept: again when the disc or the tool's VERSION
     changed or a pack is gone; nothing without a disc. No pictures (the tool
     makes them when run by hand)."""
@@ -772,6 +772,64 @@ def legacy_costumes() -> None:
     save_stamp('legacy-costumes', {'stamp': want, 'files': names})
 
 
+def bonus_stages() -> None:
+    """Challenge Mode's BONUS stages (tools/takkle_towns.py, marshall_laws_dojo.py, mountain_training.py,
+    ogres_colosseum.py). Their pictures (data/bonus-stages/*.t3p, tools/bonus_pictures.py) open with the
+    player's tekken3.zip, Colosseum Ruins' arena comes from it: without it none. Each again when its
+    tool, its pictures or its game files changed (by their content: a ZIP's files are older than the
+    packs made before it) or its pack is gone. One that fails is left out, the others are made."""
+    sys.path.insert(0, str(ADDON / 'tools'))
+    import hashlib, traceback
+    try:
+        import bonus_pictures
+        import takkle_towns as stage
+        import marshall_laws_dojo as dojo
+        import mountain_training as mountain
+        import ogres_colosseum as colosseum
+    except ImportError as error:
+        log(f'Bonus stages: {error}, skipped')
+        return
+    shared = [Path(m.__file__) for m in (stage, stage.g, stage.g.pack, stage.packs, bonus_pictures)]
+    tekken3, storm = stage.packs.tekken3_zip(), stage.packs.storm_pack(ROOT)
+    have, made = stamp('bonus-stages'), {}
+    reason = "no tekken3.zip (the Expanded setup's)"
+    if tekken3:
+        try:
+            bonus_pictures.zip_key(tekken3)
+        except ValueError as error:
+            tekken3, reason = None, f'cannot be opened with this tekken3.zip ({error})'
+    if not tekken3:
+        for builder in (stage, dojo, mountain, colosseum):
+            builder.OUTPUT.unlink(missing_ok=True)
+        save_stamp('bonus-stages', made)
+        log(f'Bonus stages: {reason}, skipped; give tekken3.zip (Tekken 3 arcade) to the Expanded setup again')
+        return
+    for builder, sources, game in ((stage, stage.PHOTO_SOURCES, ()), (dojo, dojo.SOURCES, ()),
+                                   (mountain, mountain.SOURCES, ()), (colosseum, (colosseum.SKY,), (tekken3, storm))):
+        out = builder.OUTPUT
+        part = out.with_suffix('.part')
+        try:
+            code = hashlib.sha256()
+            for f in (*shared, Path(builder.__file__), *sources):
+                code.update(f.read_bytes())
+            want = {'code': code.hexdigest()[:16]}
+            if game:        # the storm by its content: each build copies the TTT packs again
+                want |= {'tekken3': {'path': str(tekken3), **file_stamp(tekken3)},
+                         'storm': hashlib.sha256(storm.read_bytes()).hexdigest()[:16] if storm else None}
+            if have.get(out.stem) != want or not out.is_file():
+                log(f'Bonus stages: building {out.stem}')
+                with details_only():
+                    builder.build(part, *game)
+                part.replace(out)
+            made[out.stem] = want
+        except (Exception, SystemExit) as error:        # noqa: BLE001 - the generator says SystemExit
+            detail(traceback.format_exc())
+            part.unlink(missing_ok=True)
+            out.unlink(missing_ok=True)
+            log(f'Bonus stages: {out.stem} FAILED ({error}); left out. Details: {DETAILS}')
+    save_stamp('bonus-stages', made)
+
+
 def jukebox_titles() -> None:
     """The Jukebox's title lists (tools/jukebox_titles.py): every run, since
     it adds lines for music that came since, and makes a list it wrote and
@@ -782,7 +840,7 @@ def jukebox_titles() -> None:
 
 
 STEPS: list = [python_packages, tekken2_disc, tekken1_disc, tekken2_music, tekken1_music, tekken2_stages,
-               tekken2_remake_pictures, tekken2_remake_stages, tekken2_performance_stages, tekken1_stages, ttt_ps2_music, ttt_arcade_music, tekken5dr_music,
+               tekken2_remake_pictures, tekken2_remake_stages, tekken2_performance_stages, tekken1_stages, bonus_stages, ttt_ps2_music, ttt_arcade_music, tekken5dr_music,
                jukebox_titles,   # the music first: the titles list it
                tekken3_portraits, tekken3_models, legacy_costumes]
 

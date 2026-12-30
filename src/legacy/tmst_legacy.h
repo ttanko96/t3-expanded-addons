@@ -25,9 +25,8 @@
  * tekken3_cpu_guest_costume wrap (src/tekken3_ttt1_mod.c guest_costume asks
  * it for either side), and the Expanded reads <Name>-TTT1-arcade-P6.* .
  *
- * A feature of the Skin Selector's package (mods/tmst.ui.skin-selector, its group
- * TMST / Skin Selector, requiring the selector's feature, as Tekken 2 Content's parts):
- * the Skin Selector is a must; without it the pack stays off (logged). */
+ * A setting of the Skin Selector's feature (mods/tmst.ui.skin-selector, as
+ * Tekken 2 Content's parts are of theirs): the Skin Selector is a must; without it the pack stays off (logged). */
 #ifndef TMST_LEGACY_H
 #define TMST_LEGACY_H
 #include <stdio.h>
@@ -46,6 +45,10 @@ int tmst_legacy_count(unsigned id);
 int tmst_legacy_variant(unsigned id, int k);
 /* The costume (1 ..) variant v of fighter `id` is, 0 none. */
 int tmst_legacy_of_variant(unsigned id, unsigned v);
+/* The costume (1 ..) native `id` wears on player p's side in this fight (the files the
+ * Expanded wants for that side: a player's or the CPU's, Team Battle's member on the
+ * field), 0 none of the pack's or another fighter. */
+int tmst_legacy_worn(unsigned p, unsigned id);
 /* src/tekken2/tmst_tekken2_stages.c's fopen: ours for a costume's file, NULL
  * otherwise (the file as it is). */
 FILE *tmst_legacy_fopen(const char *path, const char *mode);

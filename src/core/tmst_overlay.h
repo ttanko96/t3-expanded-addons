@@ -28,6 +28,7 @@ extern "C" {
 #endif
 
 enum { TMST_OVERLAY_MAX_W = 1024, TMST_OVERLAY_MAX_H = 512 };
+struct TmstPrims;
 
 /* From the activation of every mod that draws (start-up): the upper VRAM half
  * must exist before the OpenGL renderer starts, or it never samples it. */
@@ -67,6 +68,24 @@ enum { TMST_OVERLAY_ROOM_W = 576, TMST_OVERLAY_ROOM_W_151 = 384, TMST_OVERLAY_RO
 int tmst_overlay_show_scaled(const uint32_t *argb, int w, int h, int x, int y, int dw, int dh, unsigned flags);
 int tmst_overlay_show_ex(const uint32_t *argb, int w, int h, int x, int y, unsigned flags);
 int tmst_overlay_show(const uint32_t *argb, int w, int h, int x, int y);
+/* The same with `raw_h` rows of raw halfwords (w wide) kept under the
+ * picture's in the upper half, not drawn (h + raw_h up to TMST_OVERLAY_MAX_H,
+ * never ROOM_FOR_HD): textures of the mod's own, 4-bit cells and palettes,
+ * for `over`, its builder run right after the picture is drawn, only while
+ * it is (not while hidden or yielded). tmst_overlay_raw_at: where the rows
+ * start, in the upper half (x a multiple of 64; y 0..511). */
+typedef void (*TmstOverlayOver)(struct TmstPrims *k);
+int tmst_overlay_show_lettered(const uint32_t *argb, int w, int h, int x, int y, int dw, int dh, unsigned flags,
+                               const uint16_t *raw, int raw_h, TmstOverlayOver over);
+void tmst_overlay_raw_at(int *x, int *y);
+/* After a show: only these parts of the picture (texels u, v, w, h) are drawn,
+ * each on a rectangle of its own (x, y, dw, dh), so one small area serves
+ * several corners of the screen. Up to 6, for a picture of up to 256 x 256;
+ * the next show takes them away. */
+typedef struct { int16_t u, v, w, h, x, y, dw, dh; } TmstOverlayPiece;
+void tmst_overlay_pieces(const TmstOverlayPiece *p, int n);
+/* Is there a place now for a picture of w x h that borrows nothing? */
+int tmst_overlay_room(int w, int h);
 /* The builders' primitives (and the visitors) from the next frame on with
  * no picture, until hidden: for screens where the stage engine leaves no
  * room for a picture (the fights). */
@@ -110,6 +129,12 @@ void tmst_overlay_vblank(void);
 typedef struct TmstPrims TmstPrims;
 void tmst_prim_room(TmstPrims *k, unsigned words);
 void tmst_prim_word(TmstPrims *k, uint32_t word);
+/* The primitives until off (a builder's own on and off, in pairs) in packets
+ * the runtime takes for the game's: a textured one of the game's own pages
+ * (the title font's letters) is drawn from the arcade HUD's finer cells
+ * (Expanded 1.6.0 on). None of the upper half's in between: no
+ * tmst_ui_prim_text, sheet or picture. */
+void tmst_prim_as_game(TmstPrims *k, int on);
 static inline uint32_t tmst_xy(int x, int y) { return ((uint32_t)(y & 0xffff) << 16) | (uint32_t)(x & 0xffff); }
 /* Text in the UI font (tmst_ui_font.h, its SCREEN face: ASCII, Fira Sans,
  * an accented letter as its plain one, the TMST_UI_ICON_* symbols)

@@ -98,7 +98,8 @@ KEEP = {
         'anna', 'armor-king', 'baek', 'bruce', 'devil', 'ganryu', 'heihachi', 'jack-2', 'jun', 'kazuya', 'king',
         'kuma', 'kunimitsu', 'law', 'lee', 'lei', 'michelle', 'nina', 'paul', 'pjack', 'roger', 'wang',
         'yoshimitsu', 'music-10')},
-    't1-music/console': {'t1-venezia.bgm'},       # Tekken 1's Venezia stage (tmst_t1_stage_music)
+    # Tekken 1's Venezia stage (tmst_t1_stage_music); its Staff Roll, Mountain Training Grounds' (BONUS)
+    't1-music/console': {'t1-venezia.bgm', 't1-music-12.bgm'},
     't1-music/arcade': {'t1-venezia.bgm'},
     'ttt-music/console': {f'ps2-{n}.bgm' for n in (
         'paul', 'law', 'yoshimitsu', 'xiaoyu', 'hwoarang', 'lei', 'ogre', 'school', 'jin', 'nina', 'eddy', 'king',
@@ -106,6 +107,7 @@ KEEP = {
     'ttt-music/arcade': {f'arcade-{n}.bgm' for n in (
         'paul', 'law', 'yoshimitsu', 'xiaoyu', 'hwoarang', 'lei', 'ogre', 'school', 'jin', 'nina', 'eddy', 'king',
         'heihachi', 'unknown')},
+    't5dr-music': {'t5dr-haikyo.bgm', 't5dr-matsuri.bgm', 't5dr-staff-roll.bgm'},  # BONUS stages
 }
 
 

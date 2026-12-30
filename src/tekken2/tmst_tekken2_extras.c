@@ -44,6 +44,8 @@ void tmst_tekken2_extras_load(const uint8_t *pack, long size);
 void tmst_tekken2_extras_clear(void);
 void tmst_tekken2_extras_tick(void);
 int tmst_tekken2_extras_on(void);
+void tmst_tekken2_extras_night(void);
+int tmst_tekken2_colosseum(void);                        /* src/tekken2/tmst_tekken2_stages.c */
 void tmst_tekken2_extras_draw(const CPUState *cpu);
 static void glass_load(const uint8_t *b, long size);     /* T2GL, below */
 static void glass_clear(void);
@@ -52,6 +54,9 @@ static int glass_on(void);
 static void own_tiles_load(const uint8_t *b, long size);  /* T2TL, below */
 static void own_tiles_clear(void);
 static int own_tiles_on(void);
+static void sun_load(const uint8_t *b, long size);       /* T2SL, below */
+static void sun_clear(void);
+static int sun_on(void);
 
 enum { SCREEN_W = 368 };
 #define CAMERA       0x800A85C0u
@@ -91,7 +96,7 @@ static struct {
     int dust_on;
     uint16_t dust_tpage, dust_clut;
     uint8_t dust_u, dust_v;
-    int16_t feather[6];
+    int16_t feather[6], canopy[6]; /* FTHR 8: ground and airborne settings */
     uint8_t feather_rgb[3];
     int feather_shape, feather_on;
     uint16_t paper_tpage, paper_clut;
@@ -143,6 +148,10 @@ static struct {
     uint32_t rot[4096];
     int16_t sin[4096];
     int ostage;
+    /* T2OA 204: one suspension point per layout, in centimetres,
+     * then period (frames), starting phase (frames), peak roll (4096/turn). */
+    int16_t pendulum[LAYOUTS_MAX][6];
+    unsigned phase[LAYOUTS_MAX];
     int16_t eagle_n, eagle_radius, eagle_height, eagle_perch[4 * EAGLE_MAX];
     int grass_period;
     int ship_on;
@@ -184,6 +193,19 @@ static struct {
     uint16_t *data;                     /* per cell its own block, then per level each cell's lit one */
     int shown;                          /* the level up now, -1 the own */
 } s_lw;
+/* T2SU (Marshall's Dojo): the tracksuit on the coat rack is Law's LEGACY 2. While
+ * either side wears it, the rack's cells show the bare hanger (the user's request,
+ * 2026-12-29; as TTT's School leaves Panda's cage empty). The mirror wall draws the
+ * same cells. */
+enum { LAW_ID = 1, SUIT_LEGACY = 2, SUIT_CELLS = 16 };
+int tmst_legacy_worn(unsigned p, unsigned id) __attribute__((weak));     /* src/legacy/tmst_legacy.c */
+static struct {
+    unsigned n;
+    uint16_t at[SUIT_CELLS][4];         /* picture x, y; palette x, y */
+    uint16_t data[2][SUIT_CELLS][LW_BLOCK];     /* the suit's, the bare hanger's */
+    int shown;                          /* 0 the suit, 1 the hanger, -1 not known */
+    int writing;                        /* our own upload under way */
+} s_suit;
 /* THND: kept for the session once read (the audio thread plays from it) */
 static struct { uint8_t *data; uint32_t size; unsigned n; uint32_t frames[SOUNDS_MAX]; const int16_t *pcm[SOUNDS_MAX]; } s_thnd;
 
@@ -233,7 +255,9 @@ void tmst_tekken2_extras_clear(void) {
     free(s_lw.at); free(s_lw.data);
     memset(&s_lw, 0, sizeof s_lw);
     s_lw.shown = -1;
+    s_suit.n = 0;
     glass_clear();
+    sun_clear();
     own_tiles_clear();
 }
 
@@ -333,6 +357,50 @@ static void lit_windows_load(const uint8_t *b, long size) {
     tmst_log("tekken2: remake extras: lightning's %u lit cells out of the VRAM, %u levels", n, nlev);
 }
 
+/* T2SU: u16 cells, 0; u16 x, y, palette x, y per cell; each cell's block with the
+ * suit, then each one's with the hanger. */
+static void suit_load(const uint8_t *b, long size) {
+    uint32_t len = 0;
+    const uint8_t *o = section(b, size, "T2SU", &len);
+    uint16_t n;
+    if (!o || len < 4) return;
+    memcpy(&n, o, 2);
+    size_t block = 2u * LW_BLOCK;
+    if (!n || n > SUIT_CELLS || len < 4u + n * (8u + 2u * block)) return;
+    memcpy(s_suit.at, o + 4, 8u * n);
+    for (unsigned k = 0; k < 2; k++) memcpy(s_suit.data[k], o + 4 + 8u * n + k * n * block, n * block);
+    s_suit.n = n; s_suit.shown = -1;     /* the pack may still be up from a fight before */
+}
+/* From src/core/tmst_overlay.c, each upload into the upper half but its picture's: one
+ * over the rack's cells makes them not known. A second fight here without the pack read
+ * again: the engine puts the pack's rectangles back as the stage first draws (the
+ * selector's HD tiles wrote over them), after the extras' tick, the suit among them (the
+ * user's report, 2026-12-29). */
+void tmst_tekken2_high_vram_written(int x, int y, int w, int h) {
+    if (s_suit.writing || s_suit.shown < 0) return;
+    for (unsigned k = 0; k < s_suit.n; k++) {
+        const uint16_t *at = s_suit.at[k];
+        if ((x < at[0] + 16 && at[0] < x + w && y < at[1] + 64 && at[1] < y + h) ||
+            (x < at[2] + 16 && at[2] < x + w && y < at[3] + 1 && at[3] < y + h)) { s_suit.shown = -1; return; }
+    }
+}
+/* Before the engine's stage routine and after it: what that one put back is ours
+ * again before the frame is drawn. */
+static void suit_tick(void) {
+    if (!s_suit.n) return;
+    int bare = tmst_legacy_worn && (tmst_legacy_worn(0, LAW_ID) == SUIT_LEGACY || tmst_legacy_worn(1, LAW_ID) == SUIT_LEGACY);
+    if (bare == s_suit.shown) return;
+    s_suit.writing = 1;
+    for (unsigned k = 0; k < s_suit.n; k++) {
+        const uint16_t *px = s_suit.data[bare][k];
+        (void)psx_mod_gpu_high_vram_upload(s_suit.at[k][0], s_suit.at[k][1], 16, 64, px);
+        (void)psx_mod_gpu_high_vram_upload(s_suit.at[k][2], s_suit.at[k][3], 16, 1, px + 16 * 64);
+    }
+    s_suit.writing = 0;
+    s_suit.shown = bare;
+    tmst_log("tekken2: the dojo's coat rack: %s", bare ? "Law wears the tracksuit, a bare hanger" : "the tracksuit");
+}
+
 /* The objects' sections, checked as the old fork's pack_load (at most 6
  * models, 12 drawing calls, 256 vertices a model), else none. */
 static void objects_load(const uint8_t *b, long size) {
@@ -365,6 +433,16 @@ static void objects_load(const uint8_t *b, long size) {
         }
         if (good) s_obj.nlayout = nl;
     }
+    uint16_t os; memcpy(&os, oa, 2);
+    if (good && os == 204) {
+        size_t bytes = s_obj.nlayout * sizeof s_obj.pendulum[0];
+        if (alen < 4 + bytes) good = 0;
+        else {
+            memcpy(s_obj.pendulum, oa + 4, bytes);
+            for (unsigned i = 0; i < s_obj.nlayout; i++)
+                if (s_obj.pendulum[i][3] <= 0) good = 0;
+        }
+    }
     if (!good || !s_obj.nlayout) {
         tmst_log("tekken2: remake extras: the pack's objects are not as expected, none drawn");
         free(s_obj.data);
@@ -373,7 +451,7 @@ static void objects_load(const uint8_t *b, long size) {
     }
     memcpy(s_obj.rot, rot, sizeof s_obj.rot);
     memcpy(s_obj.sin, trig, sizeof s_obj.sin);
-    uint16_t os; memcpy(&os, oa, 2); s_obj.ostage = os;
+    s_obj.ostage = os;
     if ((o = section(b, size, "EAGL", &len)) && len >= 8) {
         int16_t e[4]; memcpy(e, o, 8);
         s_obj.eagle_n = e[0] < 0 ? 0 : e[0] > EAGLE_MAX ? EAGLE_MAX : e[0];
@@ -408,7 +486,7 @@ void tmst_tekken2_extras_load(const uint8_t *b, long size) {
         memcpy(s_pack.feather, o, 12); memcpy(s_pack.feather_rgb, o + 12, 3);
         if (len >= 18) { int16_t sh; memcpy(&sh, o + 16, 2); s_pack.feather_shape = sh; }
         if ((s_pack.feather_shape == 3 || s_pack.feather_shape == 5 || s_pack.feather_shape == 6 ||
-             s_pack.feather_shape == 7) && len >= 26) {
+             s_pack.feather_shape == 7 || s_pack.feather_shape == 8) && len >= 26) {
             memcpy(&s_pack.paper_tpage, o + 18, 2); memcpy(&s_pack.paper_clut, o + 20, 2);
             s_pack.paper_u = o[22]; s_pack.paper_v = o[23]; s_pack.paper_w = o[24]; s_pack.paper_h = o[25];
         }
@@ -416,7 +494,12 @@ void tmst_tekken2_extras_load(const uint8_t *b, long size) {
             s_pack.devil_u = o[26]; s_pack.devil_v = o[27]; s_pack.devil_w = o[28]; s_pack.devil_h = o[29];
             memcpy(s_pack.devil_rgb, o + 30, 3); s_pack.devils = o[33];
         }
-        s_pack.feather_on = 1;
+        if (s_pack.feather_shape == 8) {
+            if (len >= 38 && s_pack.paper_w == 32 && s_pack.paper_h == 32) {
+                memcpy(s_pack.canopy, o + 26, 12);
+                s_pack.feather_on = 1;
+            }
+        } else s_pack.feather_on = 1;
     }
     if ((o = section(b, size, "FFLY", &len)) && len >= 21) {
         memcpy(s_pack.ffly, o, 12); memcpy(&s_pack.ffly_tpage, o + 12, 2); memcpy(&s_pack.ffly_clut, o + 14, 2);
@@ -472,11 +555,13 @@ void tmst_tekken2_extras_load(const uint8_t *b, long size) {
     objects_load(b, size);
     storm_load(b, size);
     lit_windows_load(b, size);
+    suit_load(b, size);
     glass_load(b, size);
+    sun_load(b, size);
     own_tiles_load(b, size);
     s_pack.loaded = s_pack.flit_on || s_pack.dust_on || s_pack.feather_on || s_pack.ffly_on || s_pack.rain_on || s_pack.diya[0] > 0 ||
                     s_pack.xanim[0].frames || s_pack.xanim[1].frames || s_pack.xanim[2].frames || s_obj.nlayout ||
-                    s_storm.npat || glass_on() || own_tiles_on();
+                    s_storm.npat || s_suit.n || glass_on() || sun_on() || own_tiles_on();
     if (s_pack.loaded) {
         fight_start();
         round_start();
@@ -589,6 +674,8 @@ static void rtps(const Gte *g, int x, int y, int z, int *sx, int *sy, int *sz) {
 /* The tiles' GTE state, as the engine's tile_matrix (src/tekken3_arcade_stages.c)
  * builds it for a Tekken 3 pack (axis0 0): 0x8006D014's for the PS1 stage,
  * with the arcade stage's units (/ 10, not >> 3) and origin height. */
+static int s_tile_at[2];                /* the world's point (x, z) and turn the tiles are laid at */
+static int32_t s_tile_axis[3][3];
 static void tile_matrix(Gte *g) {
     int32_t cam[3][3], axis[3][3];
     int pitch = (int)psx_mod_read_word(CAMERA), yaw = (int)psx_mod_read_word(CAMERA + 4);
@@ -624,6 +711,8 @@ static void tile_matrix(Gte *g) {
             dz = ((p2z + p1z) >> 1) - camz;
         }
     }
+    s_tile_at[0] = dx + camx; s_tile_at[1] = dz + camz;
+    memcpy(s_tile_axis, axis, sizeof axis);
     int vx = (int16_t)dx / 10, vz = (int16_t)dz / 10, vy = (int16_t)(STAGE_Y - camy) / 10;
     apply_matrix(cam, vx, vy, vz, g->t);
     memcpy(g->r, axis, sizeof axis);
@@ -796,8 +885,16 @@ typedef struct { int x, y, z, vy; double sway, sway_rate, turn, turn_rate, spin,
 static Feather s_feather[FEATHER_MAX];
 static int s_nfeather, s_feather_seen;
 
+/* Two maple cutouts share one CLUT and the top half of one 64px cell. */
+static void maple_leaf(uint32_t ot, int i, const int x[4], const int y[4], double light) {
+    unsigned u = s_pack.paper_u + (i & 1) * 32, v = s_pack.paper_v;
+    unsigned r = (unsigned)(light * 140), g = (unsigned)(light * (i & 2 ? 110 : 134));
+    tex_quad(ot, 0x2C000000u | r | (g << 8) | (112u << 16), x, y,
+             s_pack.paper_clut, s_pack.paper_tpage, u, v, u + 31, v + 31);
+}
+
 static void feather_spawn(Feather *f, int strewn) {
-    const int16_t *c = s_pack.feather;
+    const int16_t *c = s_pack.feather_shape == 8 ? s_pack.canopy : s_pack.feather;
     int p1x = (int)psx_mod_read_word(P1_X), p1z = (int)psx_mod_read_word(P1_Z);
     int p2x = (int)psx_mod_read_word(P2_X), p2z = (int)psx_mod_read_word(P2_Z);
     double a = (rnd() & 0xFFF) * (6.2831853 / 4096.0);
@@ -828,7 +925,9 @@ static void feathers(const Gte *g) {
     if (s_pack.feather_shape == 5) { wind_dust(g); return; }
     if (s_pack.feather_shape == 6) { desert_wind(g); return; }
     if (s_pack.feather_shape == 7) { dandelion_seeds(g); return; }
-    const int16_t *c = s_pack.feather;
+    int maple = s_pack.feather_shape == 8;
+    if (maple) strewn_petals(g);
+    const int16_t *c = maple ? s_pack.canopy : s_pack.feather;
     int n = c[0] < 0 ? 0 : c[0] > FEATHER_MAX ? FEATHER_MAX : c[0];
     if (!n || c[3] <= 200) return;
     if (!s_feather_seen) {                      /* the round's start: strewn all the way down */
@@ -859,6 +958,17 @@ static void feathers(const Gte *g) {
         double ang = f->spin + 0.6 * sin(f->sway);
         double ax = sin(ang) * len, ay = cos(ang) * len * 20 / 12;
         double bx = cos(ang) * wid, by = -sin(ang) * wid * 20 / 12;
+        if (maple) {
+            wid = len * (0.18 + 0.82 * fabs(cos(f->turn)));
+            bx = cos(ang) * wid; by = -sin(ang) * wid * 20 / 12;
+            int x[4], y[4];
+            for (int k = 0; k < 4; k++) {
+                x[k] = sx + (int)((k & 2 ? ax : -ax) + (k & 1 ? bx : -bx));
+                y[k] = sy + (int)((k & 2 ? ay : -ay) + (k & 1 ? by : -by));
+            }
+            maple_leaf(main_ot(sz < near_z ? 40 : 1009), i, x, y, 0.8 + 0.2 * fabs(cos(f->turn)));
+            continue;
+        }
         /* its outline from the tip (t 1) to the quill's end (t -1): the
          * vane widest a little before the middle, the quill bare at the end,
          * the whole a little bent; a Gouraud quad between each two levels */
@@ -1385,6 +1495,19 @@ static void strewn_petals(const Gte *g) {
             double tilt = cos(f->turn);                                        /* turning over */
             ax = cos(f->spin); ay = 0.5 * sin(f->turn); az = sin(f->spin);
             bx = -az * tilt; by = sin(f->turn) * 0.8; bz = ax * tilt;
+        }
+        if (s_pack.feather_shape == 8) {
+            int x[4], y[4], depth = 0, k;
+            for (k = 0; k < 4; k++) {
+                double a = k & 2 ? L : -L, b = k & 1 ? L : -L;
+                int tx, tz, wy = f->y / 16 + (int)(a * ay + b * by) - (f->up ? 0 : 6);
+                world_tile(f->x / 16 + (int)(a * ax + b * bx), f->z / 16 + (int)(a * az + b * bz), &tx, &tz);
+                rtps(g, tx / 10, wy / 10, tz / 10, &x[k], &y[k], &depth);
+                if (depth < 32 || off_x(x[k], 64) || y[k] < -64 || y[k] > 540) break;
+            }
+            if (k == 4) maple_leaf(main_ot(!f->up ? 980 : depth < near_z ? 40 : 1009), i, x, y,
+                                   f->up ? 0.75 + 0.25 * fabs(cos(f->turn)) : 0.83);
+            continue;
         }
         int px[10], py[10], ok = 1, depth = 0;
         for (int k = 0; k < 5 && ok; k++)
@@ -2795,11 +2918,500 @@ static void emit_prim(uint32_t ot, const Prim *pr, const int *sx, const int *sy,
     add_prim(ot, q, words + 2 * win);
 }
 
+/* Plane mirror. The fighters are worked out from their bones and their
+ * models' own vertices, in the world, not read back from the picture: the
+ * glass shows what the camera does not (a fighter beside or behind Photo
+ * Mode's eye is not drawn at all, its reflection stays). Keep both sides of
+ * the mesh: the eye behind the glass sees the other side. */
+enum { GLASS_VERTS = 110, GLASS_FACES = 6000, GLASS_CACHE = 256, GLASS_PARTS = 22, GLASS_SORT = 512,
+       GLASS_RANGES = 160, ACTOR_P1 = 0x800a9228, ACTOR_SIZE = 0x188c, PART_BONE = 0x8001a074 };
+typedef struct { float w[4][3]; Prim p; } GlassFace;           /* w: the world's units */
+static GlassFace reflected[GLASS_FACES];
+static unsigned reflected_count;
+static int plane_x;
+static uint8_t part_bone[2][GLASS_PARTS][2];                   /* the bone a part (its second mesh) was last drawn on, + 1 */
+static int part_drawn[2];
+static struct { uint32_t from, to; } body_packets[GLASS_RANGES];
+static unsigned body_ranges;
+int tmst_camera_left_out(int player);                          /* src/core/tmst_camera.c */
+int tmst_camera_is_free(void);
+
+/* The renderer's vertex pass (0x80036CAC) on points of the world: a part's
+ * vertices are its own and those it shares with the parts before it (its
+ * scratchpad, kept from part to part, and the cache at 0x8009BD4C), some of
+ * them the mean of several bones' (each bone gives its share, halved or not). */
+typedef struct { double v[3]; } Spot;
+static Spot spots[GLASS_VERTS], shared[GLASS_CACHE];
+typedef struct { uint32_t at; uint32_t word; } Bits;
+static unsigned bits(Bits *b, unsigned n) {
+    if (!b->word) { b->word = psx_mod_read_word(b->at); b->at += 4; }
+    unsigned v = b->word & ((1u << n) - 1);
+    b->word >>= n;
+    return v;
+}
+static Spot *spot_at(int cached, unsigned off) {
+    static Spot none;
+    unsigned i = off / 2;
+    if (cached) return &shared[i];
+    return i && i <= GLASS_VERTS ? &spots[i - 1] : &none;
+}
+static void halve(Spot *s) { for (int k = 0; k < 3; k++) s->v[k] *= .5; }
+static void sum(Spot *s, const Spot *o) { for (int k = 0; k < 3; k++) s->v[k] += o->v[k]; }
+static int part_spots(uint32_t mesh, uint32_t bone) {
+    double r[9], t[3];
+    for (unsigned i = 0; i < 9; i++) r[i] = (int16_t)psx_mod_read_half(bone + 2 * i) / 4096.;
+    for (unsigned i = 0; i < 3; i++) t[i] = (int32_t)psx_mod_read_word(bone + 0x14 + 4 * i);
+    unsigned first = psx_mod_read_word(mesh) / 2, at = 0, n;
+    Bits b = { mesh + 4, 0 };
+#define COUNT() (n = psx_mod_read_word(b.at), b.at += 4, b.word = 0, n)
+    for (int cached = 0; cached < 2; cached++) {               /* the shared ones: the part before's, the cache's */
+        if (COUNT() > GLASS_VERTS) return 0;
+        while (n--) { Spot s = *spot_at(cached, bits(&b, 8)); if (at < GLASS_VERTS) spots[at++] = s; }
+    }
+    if (COUNT() > GLASS_VERTS || !n) return 0;                 /* its own */
+    for (; n--; b.at += 8) {
+        double p[3];
+        for (unsigned k = 0; k < 3; k++) p[k] = (int16_t)psx_mod_read_half(b.at + 2 * k);
+        if (at < GLASS_VERTS) {
+            for (unsigned k = 0; k < 3; k++) spots[at].v[k] = r[3*k]*p[0] + r[3*k+1]*p[1] + r[3*k+2]*p[2] + t[k];
+            at++;
+        }
+    }
+    at = first ? first - 1 : 0;
+    if (COUNT() > GLASS_VERTS) return 0;                       /* a share added to the cache's */
+    for (; n--; at++) {
+        unsigned v = bits(&b, 9);
+        if (at >= GLASS_VERTS) return 0;
+        if (v & 256) halve(&spots[at]);
+        sum(&spots[at], spot_at(1, v & 255));
+        *spot_at(1, v & 255) = spots[at];
+    }
+    for (int own = 0; own < 2; own++) {                        /* the last share: the vertex whole */
+        if (COUNT() > GLASS_VERTS) return 0;
+        for (; n--; at++) {
+            unsigned v = bits(&b, 9);
+            if (at >= GLASS_VERTS) return 0;
+            if (v & 256) halve(&spots[at]);
+            sum(&spots[at], spot_at(!own, v & 255));
+        }
+    }
+    for (int own = 0; own < 2; own++) {                        /* a first share, put by for the parts after */
+        if (COUNT() > GLASS_VERTS) return 0;
+        for (; n--; at++) {
+            unsigned v = bits(&b, 9);
+            if (at >= GLASS_VERTS) return 0;
+            if (v & 256) halve(&spots[at]);
+            *spot_at(!own, v & 255) = spots[at];
+        }
+    }
+    if (COUNT() > GLASS_VERTS) return 0;                       /* halved in place */
+    for (; n--; at++) {
+        if (at >= GLASS_VERTS) return 0;
+        if (bits(&b, 2) != 1) halve(&spots[at]);
+    }
+#undef COUNT
+    return 1;
+}
+
+/* A part's faces: FT3, FT4, GT3, GT4. The packets' UVs are preloaded even
+ * when the camera culled the face. Lighting belongs to the real view, so use
+ * a cool glass tint instead of its vertex colours. */
+static void plane_part(uint32_t row, uint32_t packet, uint32_t bone) {
+    static const unsigned stride[] = {32,40,40,52}, shift[] = {2,9,16,25};
+    uint32_t mesh = psx_mod_read_word(row), faces = psx_mod_read_word(row + 12), from = packet;
+    if (!mesh || !part_spots(mesh, bone) || !faces || !packet) return;     /* (some parts only share their vertices) */
+    for (unsigned k = 0; k < 4; k++) {
+        unsigned count = psx_mod_read_word(faces);
+        faces += 4;
+        if (count > 1024) return;
+        for (unsigned j = 0; j < count; j++, faces += k == 3 ? 12 : 8, packet += stride[k]) {
+            if (reflected_count == GLASS_FACES) continue;
+            uint32_t w = psx_mod_read_word(faces);
+            GlassFace *f = &reflected[reflected_count];
+            unsigned n = 3 + (k & 1), bad = 0;
+            f->p = (Prim){.kind=n-3, .code=n==3 ? 0x24 : 0x2c, .rgb={{87,84,100}}};
+            for (unsigned q = 0; q < n; q++) {
+                unsigned i = (w >> shift[q]) & 127;
+                if (i >= GLASS_VERTS) { bad = 1; break; }
+                for (unsigned c = 0; c < 3; c++) f->w[q][c] = (float)spots[i].v[c];
+                f->p.idx[q] = q;
+                uint32_t uv = psx_mod_read_word(packet + 12 + q*(k < 2 ? 8 : 12));
+                f->p.uv[q][0] = uv; f->p.uv[q][1] = uv >> 8;
+                if (!q) f->p.clut = uv >> 16;
+                if (q == 1) f->p.tpage = (uv >> 16) & 0x1ff;
+            }
+            if (!bad) reflected_count++;
+        }
+    }
+    if (body_ranges < GLASS_RANGES) {
+        body_packets[body_ranges].from = from & 0xffffffu;
+        body_packets[body_ranges++].to = packet & 0xffffffu;
+    }
+}
+
+int tmst_plane_wanted(void) { return plane_x && s_pack.loaded; }
+
+/* A part just drawn (src/tekken2/tmst_tekken2_mirror.c, round 0x80036CAC,
+ * called by the draw loop 0x80037924: s3 the part, s4 the actor). A guest's
+ * extra accessories (bones 22, 23) come as another part's second mesh, with
+ * their own matrix in the GTE. */
+void tmst_plane_part(uint32_t row, uint32_t packet, unsigned part, uint32_t actor, const CPUState *cpu) {
+    if (!tmst_plane_wanted() || part >= GLASS_PARTS || (actor >> 24) != 0x80) return;
+    unsigned second = row == psx_mod_read_word(actor + 0x4f0 + 40 * part + 12);
+    if (!second && row != psx_mod_read_word(actor + 0x4f0 + 40 * part + 8)) return;
+    unsigned bone = psx_mod_read_byte(PART_BONE + part);
+    for (unsigned b = 22; second && b < 24; b++) {
+        unsigned same = 1;
+        for (unsigned k = 0; k < 8; k++) same &= cpu->gte_ctrl[k] == psx_mod_read_word(actor + 0x8f4 + 68 * b + 32 + 4 * k);
+        if (same) bone = b;
+    }
+    int p = actor == ACTOR_P1 ? 0 : actor == ACTOR_P1 + ACTOR_SIZE ? 1 : -1;
+    if (p >= 0) { part_drawn[p] = 1; part_bone[p][part][second] = (uint8_t)(bone + 1); }
+    plane_part(row, packet, actor + 0x8f4 + 68 * bone);
+}
+
+/* A fighter Photo Mode's eye leaves out (src/core/tmst_camera.c): its parts,
+ * as last drawn. */
+static void plane_left_out(void) {
+    unsigned b = psx_mod_read_word(OT_BUFFER) & 1u;
+    for (int p = 0; p < 2; p++) {
+        uint32_t actor = ACTOR_P1 + ACTOR_SIZE * (uint32_t)p;
+        if (part_drawn[p] || !tmst_camera_left_out(p)) continue;
+        for (unsigned part = 0; part < GLASS_PARTS; part++) {
+            uint32_t slot = actor + 0x4f0 + 40 * part;
+            if (!psx_mod_read_word(slot)) continue;
+            for (unsigned second = 0; second < 2; second++) {
+                uint32_t row = psx_mod_read_word(slot + 8 + 4 * second);
+                unsigned bone = part_bone[p][part][second];
+                if (row && bone) plane_part(row, psx_mod_read_word(slot + 24 + 8 * second + 4 * b), actor + 0x8f4 + 68 * (bone - 1));
+            }
+        }
+    }
+}
+
+/* This frame's glass: the camera the room is drawn with, the point and the
+ * turn it is laid at (tile_matrix), the reflections' own ordering table. */
+static struct { Gte g; double r[9]; uint32_t ot, base; double near, step; int on; } glass;
+
+static void tile_of(const double w[3], double p[3]) {          /* of the world, to the room's units */
+    double d[3] = { (w[0] - s_tile_at[0]) / 10., (w[1] - STAGE_Y) / 10., (w[2] - s_tile_at[1]) / 10. };
+    for (int j = 0; j < 3; j++)
+        p[j] = (d[0] * s_tile_axis[0][j] + d[1] * s_tile_axis[1][j] + d[2] * s_tile_axis[2][j]) / 4096.;
+}
+static void eye_of(const double p[3], double c[3]) {           /* the room's point before the eye */
+    for (int i = 0; i < 3; i++)
+        c[i] = glass.r[3*i] * p[0] + glass.r[3*i+1] * p[1] + glass.r[3*i+2] * p[2] + glass.g.t[i];
+}
+static int behind_glass(double p[3], double c[3]) {            /* its reflection before the eye; 0: none */
+    if (p[0] < plane_x) return 0;
+    double m[3] = { 2 * plane_x - p[0], p[1], p[2] };
+    eye_of(m, c);
+    return c[2] >= 8;
+}
+static double glass_x(const double c[3]) { return glass.g.ofx / 65536. + glass.g.h * c[0] / c[2]; }
+static double glass_y(const double c[3]) { return glass.g.ofy / 65536. + glass.g.h * c[1] / c[2]; }
+static uint32_t glass_slot(double z) {
+    double b = (z - glass.near) / glass.step;
+    return glass.ot + 4u * (b <= 0 ? 0 : b >= GLASS_SORT - 1 ? GLASS_SORT - 1 : (unsigned)b);
+}
+
+/* The glass is on the screen when some of the view looks towards it. */
+static int glass_in_view(const Gte *g) {
+    double half = (SCREEN_W / 2 + s_margin) / (double)(g->h ? g->h : 1);
+    return g->r[2][0] < 4096. * half / sqrt(1 + half * half);
+}
+
+static void plane_fighters(const Gte *g) {
+    static float eye[GLASS_FACES][4][3];
+    static float depth[GLASS_FACES];
+    double lo = 1e9, hi = 0;
+    plane_left_out();
+    unsigned count = reflected_count;
+    glass.g = *g;
+    for (int i = 0; i < 9; i++) glass.r[i] = g->r[i / 3][i % 3] / 4096.;
+    for (unsigned i = 0; i < count; i++) {
+        unsigned n = PRIM_VERTS[reflected[i].p.kind];
+        double z = 0;
+        for (unsigned j = 0; j < n; j++) {
+            double w[3] = { reflected[i].w[j][0], reflected[i].w[j][1], reflected[i].w[j][2] }, p[3], c[3];
+            tile_of(w, p);
+            if (!behind_glass(p, c)) { z = -1; break; }
+            for (int k = 0; k < 3; k++) eye[i][j][k] = (float)c[k];
+            z += c[2] / n;
+        }
+        depth[i] = (float)z;
+        if (z > 0 && z < lo) lo = z;
+        if (z > hi) hi = z;
+    }
+    if (hi <= 0) { lo = 200; hi = 3000; }
+    glass.near = lo - 100;                                     /* room for an effect just before or behind */
+    glass.step = (hi - lo + 200) / GLASS_SORT;
+    if (!(glass.ot = alloc_words(GLASS_SORT))) return;
+    uint32_t root = main_ot(1012);
+    psx_mod_write_word(glass.ot, psx_mod_read_word(root) & 0xffffffu);
+    for (unsigned i = 1; i < GLASS_SORT; i++) psx_mod_write_word(glass.ot + 4*i, (glass.ot + 4*i - 4) & 0xffffffu);
+    psx_mod_write_word(root, (psx_mod_read_word(root) & 0xff000000u) | ((glass.ot + 4 * (GLASS_SORT - 1)) & 0xffffffu));
+    glass.base = main_ot(0);
+    glass.on = 1;
+    for (unsigned i = 0; i < count; i++) {
+        if (depth[i] <= 0) continue;
+        const Prim *f = &reflected[i].p;
+        unsigned n = PRIM_VERTS[f->kind], off = 0;
+        int x[4], y[4], z[4];
+        int32_t px[4], py[4];
+        double fx[4], fy[4];
+        for (unsigned j = 0; j < n; j++) {
+            double c[3] = { eye[i][j][0], eye[i][j][1], eye[i][j][2] };
+            fx[j] = glass_x(c); fy[j] = glass_y(c);
+            if (fx[j] < -1000 || fx[j] > 1000 || fy[j] < -1000 || fy[j] > 1000) { off = 1; break; }
+            x[j] = (int)floor(fx[j]); y[j] = (int)floor(fy[j]); z[j] = (int)c[2];
+            px[j] = (int32_t)(fx[j] * 65536.); py[j] = (int32_t)(fy[j] * 65536.);
+        }
+        if (off || (fx[1]-fx[0])*(fy[2]-fy[0]) - (fy[1]-fy[0])*(fx[2]-fx[0]) >= 0) continue;
+        emit_prim(glass_slot(depth[i]), f, x, y, px, py, z);
+    }
+}
+
+/* The effects in the glass: whatever else the frame has between the
+ * fighters' ranks, once the whole table is made (src/core/tmst_overlay.c,
+ * before it is drawn): the hits' sparks (the game's or TTT Hitspark's), the
+ * smoke, the glows, the weapons put in a hand, the lasers. Each polygon is
+ * copied: what faces the camera there faces it in the glass too, turned
+ * round, as large as its place behind the glass makes it. Its depth is its
+ * rank's (SZ / 32), a hit sprite's its own. A laser runs along a line of
+ * the world: each corner is placed by its foot on that line, and its
+ * distance from it. */
+enum { FX_SPRITE_AT = 0x800a3408, FX_SCATTER_AT = 0x8009e850, RUNS = 16, RUN_LINE = 1 };
+static struct { uint32_t at[RUNS]; double a[RUNS][3], b[RUNS][3]; unsigned n; } runs;
+int tekken3_laser_beam(unsigned p, int32_t v[6], int *fade) __attribute__((weak));
+int tekken3_laser_age(unsigned p, int32_t s[3]) __attribute__((weak));
+unsigned tekken3_guest_moveset(unsigned p) __attribute__((weak));
+
+/* The packets a head's drawing put at the front (rank 1) for player p: the
+ * laser and its sparks, Unknown's blade (src/tekken3_ttt1_renderer.c). */
+void tmst_plane_front(uint32_t head, uint32_t before, uint32_t actor) {
+    int p = actor == ACTOR_P1 ? 0 : actor == ACTOR_P1 + ACTOR_SIZE ? 1 : -1;
+    if (!tmst_plane_wanted() || p < 0) return;
+    int32_t v[6];
+    int fade = 0, line = tekken3_laser_beam && tekken3_laser_beam((unsigned)p, v, &fade);
+    if (!line && tekken3_laser_age && tekken3_laser_age((unsigned)p, v) >= 0) {
+        for (int k = 0; k < 3; k++) v[3 + k] = v[k];
+        line = 1;
+    }
+    double a[3], b[3];
+    if (line) for (int k = 0; k < 3; k++) { a[k] = v[k]; b[k] = v[3 + k]; }
+    else {                                                     /* the blade: from the hilt out of the hand */
+        int yoshimitsu = !tekken3_guest_moveset || tekken3_guest_moveset((unsigned)p) != 26;
+        uint32_t m = actor + 0x8f4 + 68 * (yoshimitsu ? 10u : 6u);
+        double l[2][3] = {{60, yoshimitsu ? -30 : 30, yoshimitsu ? 70 : -80}, {60, yoshimitsu ? -30 : 30, yoshimitsu ? 970 : -510}};
+        for (int k = 0; k < 3; k++) {
+            double t = (int32_t)psx_mod_read_word(m + 0x14 + 4u * (unsigned)k), r[3];
+            for (int c = 0; c < 3; c++) r[c] = (int16_t)psx_mod_read_half(m + 6u * (unsigned)k + 2u * (unsigned)c) / 4096.;
+            a[k] = t + r[0]*l[0][0] + r[1]*l[0][1] + r[2]*l[0][2];
+            b[k] = t + r[0]*l[1][0] + r[1]*l[1][1] + r[2]*l[1][2];
+        }
+    }
+    for (unsigned guard = 0; head != before && head != 0xffffffu && guard < 64 && runs.n < RUNS; guard++) {
+        runs.at[runs.n] = head;
+        memcpy(runs.a[runs.n], a, sizeof a); memcpy(runs.b[runs.n], b, sizeof b);
+        runs.n++;
+        head = psx_mod_read_word(0x80000000u | head) & 0xffffffu;
+    }
+}
+
+/* From the screen, at a depth, to the room. */
+static void unseen(double sx, double sy, double z, double p[3]) {
+    double c[3] = { (sx - glass.g.ofx / 65536.) * z / glass.g.h - glass.g.t[0],
+                    ((sy - glass.g.ofy / 65536.) * z / glass.g.h - glass.g.t[1]) * .36, z - glass.g.t[2] };
+    for (int j = 0; j < 3; j++) p[j] = c[0] * glass.r[j] + c[1] * glass.r[3 + j] + c[2] * glass.r[6 + j];
+}
+
+typedef struct { int on; double ax, ay, az, bz, ux, uy, len, pa[3], pb[3]; } Line;
+static int line_make(Line *l, const double a[3], const double b[3]) {
+    double ca[3], cb[3];
+    tile_of(a, l->pa); tile_of(b, l->pb);
+    eye_of(l->pa, ca); eye_of(l->pb, cb);
+    if (ca[2] < 8 || cb[2] < 8) return 0;
+    l->ax = glass_x(ca); l->ay = glass_y(ca); l->az = ca[2]; l->bz = cb[2];
+    double dx = glass_x(cb) - l->ax, dy = glass_y(cb) - l->ay;
+    l->len = sqrt(dx * dx + dy * dy);
+    l->ux = l->len < 1 ? 1 : dx / l->len; l->uy = l->len < 1 ? 0 : dy / l->len;
+    return l->on = 1;
+}
+/* A corner of what runs along the line, in the glass. */
+static int line_corner(const Line *l, double *x, double *y, double *z) {
+    double mx = *x - l->ax, my = *y - l->ay, along = mx * l->ux + my * l->uy, across = my * l->ux - mx * l->uy;
+    double s = l->len < 1 ? 0 : along / l->len, over = 0;
+    if (s < 0) { s = 0; over = along; } else if (s > 1) { s = 1; over = along - l->len; }
+    if (l->len < 1) over = along;
+    double zs = 1 / ((1 - s) / l->az + s / l->bz), t = s * zs / l->bz, p[3], ca[3], cb[3], c[3];
+    for (int k = 0; k < 3; k++) p[k] = l->pa[k] + t * (l->pb[k] - l->pa[k]);
+    double qa[3], qb[3];
+    memcpy(qa, l->pa, sizeof qa); memcpy(qb, l->pb, sizeof qb);
+    if (!behind_glass(p, c) || !behind_glass(qa, ca) || !behind_glass(qb, cb)) return 0;
+    double dx = glass_x(cb) - glass_x(ca), dy = glass_y(cb) - glass_y(ca), n = sqrt(dx * dx + dy * dy);
+    if (n < 1) { dx = -1; dy = 0; n = 1; }
+    dx /= n; dy /= n;
+    double k = zs / c[2];
+    *x = glass_x(c) + k * (over * dx + across * dy);           /* the other hand: across turned over */
+    *y = glass_y(c) + k * (over * dy - across * dx);
+    *z = c[2];
+    return 1;
+}
+
+/* One packet's polygons in the glass, each at a depth of its own (z) or
+ * along a line. */
+static void reflect_packet(uint32_t node, double z, const Line *line) {
+    unsigned n = psx_mod_read_word(node) >> 24, trusted_page = (node & 0xffffffu) >= 0x00e00000u;
+    uint32_t mode = 0;
+    for (unsigned i = 0; i < n;) {
+        uint32_t w = psx_mod_read_word(node + 4 + 4 * i);
+        unsigned op = w >> 24;
+        if (op < 0x20 || op >= 0x40) {
+            if (op == 0xe1) mode = w;
+            if (op >= 0x40 && op < 0xe0) return;               /* no lines, rectangles or copies */
+            i++;
+            continue;
+        }
+        unsigned verts = op & 8 ? 4 : 3, tex = op >> 2 & 1, shaded = op >> 4 & 1;
+        unsigned len = 1 + verts * (1 + tex) + shaded * (verts - 1), step = 1 + tex + shaded;
+        if (i + len > n) return;
+        double x[4], y[4], cx = 0, cy = 0, zm = 0;
+        for (unsigned k = 0; k < verts; k++) {
+            uint32_t v = psx_mod_read_word(node + 4 + 4 * (i + 1 + k * step));
+            x[k] = (int16_t)v; y[k] = (int16_t)(v >> 16);
+            cx += x[k] / verts; cy += y[k] / verts;
+        }
+        int ok = 1;
+        if (line) {
+            for (unsigned k = 0; k < verts && ok; k++) { double c; ok = line_corner(line, &x[k], &y[k], &c); zm += c / verts; }
+        } else {
+            double p[3], c[3];
+            unseen(cx, cy, z, p);
+            if ((ok = behind_glass(p, c))) {
+                double s = z / c[2], mx = glass_x(c), my = glass_y(c);
+                for (unsigned k = 0; k < verts; k++) { x[k] = mx - (x[k] - cx) * s; y[k] = my + (y[k] - cy) * s; }
+                zm = c[2];
+            }
+        }
+        for (unsigned k = 0; k < verts; k++) ok &= fabs(x[k]) < 1000 && fabs(y[k]) < 1000;
+        uint32_t q = ok ? alloc_words(len + 2) : 0;
+        if (ok && !q) return;
+        if (ok) {
+            uint32_t o = q + 4;
+            if (mode) { psx_mod_write_word(o, mode); o += 4; }
+            for (unsigned k = 0; k < len; k++) psx_mod_write_word(o + 4 * k, psx_mod_read_word(node + 4 + 4 * (i + k)));
+            for (unsigned k = 0; k < verts; k++) {
+                uint32_t at = o + 4 * (1 + k * step);
+                psx_mod_write_word(at, xy((int)floor(x[k] + .5), (int)floor(y[k] + .5)));
+                /* the upper VRAM half only for packets that may read it (ours all do) */
+                if (tex && !trusted_page && k < 2)
+                    psx_mod_write_word(at + 4, psx_mod_read_word(at + 4) & (k ? 0x01ffffffu : 0x7fffffffu));
+            }
+            add_prim(glass_slot(zm), q, len + (mode != 0));
+        }
+        i += len;
+    }
+}
+
+/* The game's sprites (the hits' three, the smoke's eighteen) by the eye. */
+enum { SPRITES = 3 + 18 };
+static int sprite_eye(unsigned i, double c[3]) {
+    uint32_t fx = i < 3 ? FX_SPRITE_AT + 64 * i : FX_SCATTER_AT + (i - 3) / 6 * 0x370 + 0x10 + (i - 3) % 6 * 64;
+    double w[3], p[3];
+    if ((int16_t)psx_mod_read_half(fx + 2) <= 0) return 0;
+    for (unsigned k = 0; k < 3; k++) w[k] = (int32_t)psx_mod_read_word(fx + 0x24 + 4 * k) / 128.;
+    tile_of(w, p); eye_of(p, c);
+    return 1;
+}
+/* The depth of the hit sprites drawn at a rank (their own nearer: 0x80076E70
+ * links them at (SZ / 4 - 110) / 8), 0 none. */
+static double sprite_depth(unsigned rank) {
+    for (unsigned i = 0; i < SPRITES; i++) {
+        double c[3];
+        if (sprite_eye(i, c) && c[2] > 0 && fabs((c[2] * 10 / 4 - 110) / 8 - rank) < 2.5) return c[2];
+    }
+    return 0;
+}
+
+enum { MET = 16384, FIGHT_END = 511, FRONT_END = 873 };
+static uint32_t met[MET];                     /* the packets gone by, by their address */
+/* What the game links in front of the fighters whatever its depth (the
+ * knocked down's smoke, 0x8004AA90) says nothing of its place: that of the
+ * living sprite inside whose square it is, 0 none. */
+static double front_depth(uint32_t node) {
+    unsigned op = psx_mod_read_word(node + 4) >> 24, best = 0;
+    if ((op & 0xfc) != 0x2c) return 0;
+    double at = 0, x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, near = 1e9;
+    for (unsigned k = 0; k < 4; k++) {
+        uint32_t v = psx_mod_read_word(node + 8 + 8 * k);
+        double x = (int16_t)v, y = (int16_t)(v >> 16);
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+    }
+    for (unsigned i = 0; i < SPRITES; i++) {
+        double c[3];
+        if (!sprite_eye(i, c) || c[2] < 8) continue;
+        double x = glass_x(c), y = glass_y(c), d = fabs(x - (x0 + x1) / 2) + fabs(y - (y0 + y1) / 2);
+        if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && d < near) { near = d; at = c[2]; best = 1; }
+    }
+    return best ? at : 0;
+}
+
+void tmst_tekken2_plane_effects(uint32_t start) {
+    unsigned n = runs.n;
+    if (glass.on) {                     /* the list drawn begins with its drawing area's packets, then the table's end */
+        uint32_t top = (glass.base + 4u * 1023) & 0xffffffu, at = start & 0xffffffu;
+        for (unsigned guard = 0; at != top && guard < 8; guard++) {
+            if (at == 0xffffffu) return;
+            at = psx_mod_read_word(0x80000000u | at) & 0xffffffu;
+        }
+        if (at != top) return;          /* another list */
+    }
+    runs.n = 0;
+    if (!glass.on || !tmst_plane_wanted()) { body_ranges = 0; return; }
+    glass.on = 0;
+    for (unsigned i = 0; i < n; i++) {
+        Line l = {0};
+        if (line_make(&l, runs.a[i], runs.b[i])) reflect_packet(0x80000000u | runs.at[i], 0, &l);
+    }
+    /* The ranks of the fight (to FIGHT_END), from the front, then what is in
+     * front of them all (to FRONT_END; the lasers are done above). A rank ends
+     * at the entry before it, or, the empty entries between passed over, at a
+     * packet of a nearer one. */
+    memset(met, 0, sizeof met);
+    uint32_t base = glass.base & 0xffffffu;
+    unsigned count = 0;
+    for (unsigned rank = 1; rank < FRONT_END; rank++) {
+        uint32_t at = psx_mod_read_word(glass.base + 4 * rank) & 0xffffffu;
+        while (at != 0xffffffu && !(at >= base && at < base + 4096) && count < MET * 3 / 4) {
+            unsigned h = (at >> 2) * 2654435761u >> 18;
+            while (met[h] && met[h] != at) h = (h + 1) % MET;
+            if (met[h]) break;
+            met[h] = at; count++;
+            uint32_t node = 0x80000000u | at, tag = psx_mod_read_word(node);
+            unsigned skip = rank < 2 || !(tag >> 24);
+            for (unsigned k = 0; k < body_ranges && !skip; k++) skip = at >= body_packets[k].from && at < body_packets[k].to;
+            for (unsigned k = 0; k < n && !skip; k++) skip = at == runs.at[k];
+            if (!skip) {
+                double z = rank < FIGHT_END ? sprite_depth(rank) : front_depth(node);
+                if (z || rank < FIGHT_END) reflect_packet(node, z ? z : rank * 3.2 + 1.6, NULL);
+            }
+            at = tag & 0xffffffu;
+        }
+    }
+    body_ranges = 0;
+}
+
+static void plane_done(void) { reflected_count = 0; part_drawn[0] = part_drawn[1] = 0; }
+
 /* Each drawing call's model through its GTE, the primitives facing the
  * camera (vertices 0, 1, 2) sorted by AVSZ (ZSF4 0x100, ZSF3 0x155 of SZ >>
  * 5) into a private OT linked at its main rank: its slots, slot 0
  * overwritten by the link (lost), or (size 1) one slot before the link. */
-static void objects(const Gte *tile) {
+static void objects(const Gte *tile, int reflected_pass) {
     static int sx[256], sy[256], sz[256];
     static int32_t px[256], py[256];
     uint32_t ots[8] = {0};
@@ -2810,13 +3422,15 @@ static void objects(const Gte *tile) {
     unsigned grass_from = s_obj.ostage == 201 ? 0 : s_obj.ostage == 203 && s_obj.grass_period ? critters : ~0u;
     if (grass_from != ~0u) grass_place();
     for (unsigned c = 0; c < s_obj.nlayout; c++) {
-        const Layout *l = &s_obj.layout[c];
+        Layout draw = s_obj.layout[c];
+        if (reflected_pass) draw.rank = 1013;
+        const Layout *l = &draw;
         int grass = c >= grass_from;
         if (grass && (c != grass_from || !s_grass_n)) continue;              /* the grass: its first layout, every square */
         if (s_obj.ostage == 200 && l->model != s_eagle_model) continue;     /* the eagle: one of its poses */
         if (s_obj.ostage == 202 && s_ship.wait > 0) continue;               /* the ship: gone, round the bay */
         /* a gull: the drawing call's bird (up to 8), its model its pose */
-        unsigned at = s_obj.ostage == 203 ? c : l->model;
+        unsigned at = (s_obj.ostage == 203 || s_obj.ostage == 204) ? c : l->model;
         unsigned mi = s_obj.ostage == 203 && c < critters ? (unsigned)s_gull_pose[c & 7] : l->model;
         if (mi >= s_obj.nmodels || at >= 12) continue;
         const Model *m = &s_obj.models[mi];
@@ -2852,7 +3466,9 @@ static void objects(const Gte *tile) {
                 }
                 int cross = (int16_t)(sx[b] - sx[a]) * (int16_t)(sy[c2] - sy[b])
                           - (int16_t)(sy[b] - sy[a]) * (int16_t)(sx[c2] - sx[b]);
-                if (cross <= 0) continue;
+                if (reflected_pass ? cross >= 0 : cross <= 0) continue;
+                if (reflected_pass)
+                    for (int j=0;j<4;j++) for (int ch=0;ch<3;ch++) pr.rgb[j][ch] = pr.rgb[j][ch]*3/4;
                 unsigned slot = 1;
                 if (sizes[o] > 1) {
                     int z = 0;
@@ -2876,12 +3492,28 @@ static void objects(const Gte *tile) {
     }
 }
 
+/* Rotate the chain and the bag together about the ceiling hook.
+ * Use the stage clock so a pause freezes the exact pose. */
+static void pendulums(int reset) {
+    for (unsigned i = 0; i < s_obj.nlayout; i++) {
+        const int16_t *p = s_obj.pendulum[i];
+        unsigned period = (unsigned)p[3];
+        if (reset) {
+            memcpy(&s_pos[4*i], p, 3 * sizeof *p);
+            s_obj.phase[i] = (uint16_t)p[4] % period;
+        } else s_obj.phase[i] = (s_obj.phase[i] + 1) % period;
+        unsigned a = 4096u * s_obj.phase[i] / period;
+        s_ang[4*i + 2] = (int16_t)((int32_t)s_obj.sin[a] * p[5] / 4096);
+    }
+}
+
 /* The objects anew (the arcade starts them again at each round, 0x801E3D94). */
 static void objects_round_start(void) {
     memset(s_st, 0, sizeof s_st); memset(s_ang, 0, sizeof s_ang); memset(s_pos, 0, sizeof s_pos);
     if (!s_obj.nlayout) return;
     if (s_obj.ostage == 11) stage11_init((int)psx_mod_read_word(0x800A08F0u));   /* as the vsync count */
     else if (s_obj.ostage == 200) eagle_init();
+    else if (s_obj.ostage == 204) pendulums(1);
     else if (s_obj.ostage == 202) ship_init();
     else if (s_obj.ostage == 203) { gull_init(); gull_step(); }
 }
@@ -2891,6 +3523,7 @@ static void objects_step(void) {
     if (!s_obj.nlayout) return;
     if (s_obj.ostage == 11) stage11_step((int)psx_mod_read_word(CAMERA + 4));
     else if (s_obj.ostage == 200) eagle_step();
+    else if (s_obj.ostage == 204) pendulums(0);
     else if (s_obj.ostage == 202) ship_step();
     else if (s_obj.ostage == 203) gull_step();
 }
@@ -2907,7 +3540,8 @@ static void objects_step(void) {
 static int s_bolt = -1, s_bolt_step, s_bolt_on;
 static volatile int s_light_left;
 static volatile uint32_t s_light_rgb;
-static volatile int s_thunder_want = -1;
+static volatile int s_thunder_want = -1;     /* a sound, | THUNDER_TTT: as TTT plays it, | THUNDER_STRONG: a strong flash's */
+enum { THUNDER_TTT = 0x100, THUNDER_STRONG = 0x200 };
 static int32_t s_bolt_acc[5];
 static unsigned s_bolt_frame, s_bolt_vsync, s_bolt_seed = 0x2545F491u;
 static int s_axis_before;               /* the fight's axis as the stage routine starts */
@@ -2934,7 +3568,8 @@ static void lightning_tick(void) {
             if (s_bolt_acc[k] <= s_storm.lthr[k]) continue;
             s_bolt = k; s_bolt_step = 0; s_bolt_acc[k] = 0;
             if (s_storm.light_frames) { s_light_rgb = s_storm.light[k]; s_light_left = (int)s_storm.light_frames; }
-            if (s_storm.thunder_of[k] < s_thnd.n) s_thunder_want = s_storm.thunder_of[k];
+            if (s_storm.thunder_of[k] < s_thnd.n) 
+                s_thunder_want = s_storm.thunder_of[k] | (tmst_tekken2_colosseum() ? THUNDER_TTT | (k >= 3 ? THUNDER_STRONG : 0) : 0);
             if (k >= 3) for (int j = 0; j < 5; j++) s_bolt_acc[j] -= s_bolt_acc[j] >> 2;
             tmst_log("tekken2: remake extras: lightning %d at frame %u", k, s_bolt_frame);
             break;
@@ -3082,22 +3717,39 @@ static void lightning(const CPUState *cpu) {
 
 /* The thunder, mixed into the host's output after the engine's (TTT's
  * stage 4) by the voices' spu_render wrapper (src/tekken3_ttt1_voices.c), as
- * the old fork mixed it: at the sounds' gain / 4, both sides. */
-static int s_thunder = -1;
-static uint32_t s_thunder_pos;
+ * the old fork mixed it: at the sounds' gain / 4, both sides. Colosseum
+ * Ruins (the user, 2026-12-29: "as TTT's Hwoarang stage"): as the engine
+ * plays TTT's stage 4, twice the sounds' gain, the strong flashes' thunder on
+ * a voice of its own, a weak one's left out while the last still sounds. */
+enum { THUNDER_BOOST = 200 };
+static struct { int sound; uint32_t pos; int ttt; } s_thunder[2] = { { -1, 0, 0 }, { -1, 0, 0 } };
+static void thunder_silence(void) { s_thunder[0].sound = s_thunder[1].sound = -1; }
 static void thunder_mix(int16_t *out, int frames, int audible, const int16_t main_volume[2], int gain) {
     int want = s_thunder_want;
-    if (want >= 0) { s_thunder_want = -1; if ((unsigned)want < s_thnd.n) { s_thunder = want; s_thunder_pos = 0; } }
-    if (s_thunder < 0 || (unsigned)s_thunder >= s_thnd.n || (int16_t)psx_mod_read_half(SCREEN) != 8) { s_thunder = -1; return; }
-    const int16_t *pcm = s_thnd.pcm[s_thunder];
-    uint32_t n = s_thnd.frames[s_thunder];
-    for (int f = 0; f < frames && s_thunder_pos < n; f++, s_thunder_pos++)
-        for (int ch = 0; ch < 2; ch++) {
-            int32_t value = audible ? pcm[2 * s_thunder_pos + ch] * gain / 100 / 4 : 0;
-            int32_t mixed = (int32_t)out[2 * f + ch] + value * main_volume[ch] / 32768;
-            out[2 * f + ch] = (int16_t)(mixed > 32767 ? 32767 : mixed < -32768 ? -32768 : mixed);
+    if (want >= 0) {
+        s_thunder_want = -1;
+        int sound = want & 0xFF, ttt = (want & THUNDER_TTT) != 0, v = (want & THUNDER_STRONG) != 0;
+        if ((unsigned)sound < s_thnd.n && !(ttt && !v && s_thunder[0].sound >= 0)) {
+            s_thunder[v].sound = sound; s_thunder[v].pos = 0; s_thunder[v].ttt = ttt;
         }
-    if (s_thunder_pos >= n) s_thunder = -1;
+    }
+    if ((int16_t)psx_mod_read_half(SCREEN) != 8) { thunder_silence(); return; }
+    for (int v = 0; v < 2; v++) {
+        int sound = s_thunder[v].sound;
+        if (sound < 0) continue;
+        if ((unsigned)sound >= s_thnd.n) { s_thunder[v].sound = -1; continue; }
+        const int16_t *pcm = s_thnd.pcm[sound];
+        uint32_t n = s_thnd.frames[sound], pos = s_thunder[v].pos;
+        for (int f = 0; f < frames && pos < n; f++, pos++)
+            for (int ch = 0; ch < 2; ch++) {
+                int32_t value = audible ? pcm[2 * pos + ch] * gain / 100 : 0;
+                value = s_thunder[v].ttt ? value * THUNDER_BOOST / 100 : value / 4;
+                int32_t mixed = (int32_t)out[2 * f + ch] + value * main_volume[ch] / 32768;
+                out[2 * f + ch] = (int16_t)(mixed > 32767 ? 32767 : mixed < -32768 ? -32768 : mixed);
+            }
+        s_thunder[v].pos = pos;
+        if (pos >= n) s_thunder[v].sound = -1;
+    }
 }
 
 #ifdef TMST_HAS_STAGE_ENGINE
@@ -3109,7 +3761,7 @@ void __wrap_tekken3_arcade_stages_thunder_mix(int16_t *out, int frames, int audi
 }
 /* a reset of the SPU or a save state loaded: ours stops too */
 void __wrap_tekken3_arcade_stages_thunder_stop(void) {
-    s_thunder = -1; s_thunder_want = -1;
+    thunder_silence(); s_thunder_want = -1;
     __real_tekken3_arcade_stages_thunder_stop();
 }
 #endif
@@ -3175,6 +3827,7 @@ void tmst_tekken2_extras_tick(void) {
         }
     }
     lit_windows_tick();
+    suit_tick();
     int over = round_over();
     if (s_was_over && !over) round_start();      /* the next round starts */
     s_was_over = over;
@@ -3340,6 +3993,111 @@ static void glass_draw(const Gte *g) {
 static void glass_clear(void) { memset(&s_glass, 0, sizeof s_glass); }
 static int glass_on(void) { return s_glass.n > 0; }
 
+/* ==== T2SL: Marshall's Dojo, the evening light through the windows on the floor ==== */
+/* The light was in the parquet's picture, which is the world's and repeats
+ * without end: as the walls were pushed along by the fighters it went on
+ * under them ("the floor's lights should not be textures but projected in
+ * line with the windows, and come along when we drag the walls", the user,
+ * 2026-12-29). The parquet is plain now. Each window's pane comes with its
+ * light's rectangle on the floor, worked out by tools/marshall_laws_dojo.py,
+ * in the room's frame as the walls, drawn here as Gouraud polygons added to
+ * the floor, soft at the edges, and once more in the mirror. Cut to the view
+ * in the eye's space: the camera stands on some of them. */
+enum { SUN_PANES = 96, SUN_VERTS = 12 };
+typedef struct { int16_t x0, x1, z0, z1, fx, fz, l0, l1; } SunPane;    /* z0 the window's end; soft edges; levels / 256 */
+typedef struct { double c[3], l; } SunVert;
+static struct { unsigned n; uint8_t rgb[4]; SunPane p[SUN_PANES]; } s_sun;
+
+static void sun_clear(void) { s_sun.n = 0; }
+static int sun_on(void) { return s_sun.n > 0; }
+static void sun_load(const uint8_t *b, long size) {
+    uint32_t len = 0, n;
+    const uint8_t *o = section(b, size, "T2SL", &len);
+    sun_clear();
+    if (!o || len < 8) return;
+    memcpy(&n, o, 4);
+    if (!n || n > SUN_PANES || len < 8 + n * sizeof(SunPane)) return;
+    memcpy(s_sun.rgb, o + 4, 4);
+    memcpy(s_sun.p, o + 8, n * sizeof(SunPane));
+    s_sun.n = n;
+}
+
+static void sun_quad(const Gte *g, uint32_t ot, const SunVert in[4], const double tint[3]) {
+    SunVert a[SUN_VERTS], b[SUN_VERTS], *v = a, *w = b;
+    double h = g->h ? g->h : 1, cx = g->ofx / 65536., cy = g->ofy / 65536.;
+    /* near, left, right, top, bottom: inside where k0 x + k1 y + k2 z >= k3 */
+    const double cut[5][4] = {
+        { 0, 0, 1, 16 }, { h, 0, cx + s_margin + 8, 0 }, { -h, 0, SCREEN_W + s_margin + 8 - cx, 0 },
+        { 0, h, cy + 8, 0 }, { 0, -h, 500 - cy, 0 } };
+    unsigned n = 4;
+    memcpy(v, in, 4 * sizeof *in);
+    for (unsigned k = 0; k < 5; k++) {
+        unsigned m = 0;
+        for (unsigned i = 0; i < n; i++) {
+            const SunVert *p = &v[i], *q = &v[(i + 1) % n];
+            double dp = cut[k][0] * p->c[0] + cut[k][1] * p->c[1] + cut[k][2] * p->c[2] - cut[k][3];
+            double dq = cut[k][0] * q->c[0] + cut[k][1] * q->c[1] + cut[k][2] * q->c[2] - cut[k][3];
+            if (dp >= 0) w[m++] = *p;
+            if ((dp >= 0) != (dq >= 0)) {
+                double f = dp / (dp - dq);
+                for (unsigned j = 0; j < 3; j++) w[m].c[j] = p->c[j] + f * (q->c[j] - p->c[j]);
+                w[m++].l = p->l + f * (q->l - p->l);
+            }
+        }
+        if (m < 3) return;
+        SunVert *t = v; v = w; w = t; n = m;
+    }
+    double fx[SUN_VERTS], fy[SUN_VERTS];
+    uint32_t col[SUN_VERTS];
+    for (unsigned i = 0; i < n; i++) {
+        fx[i] = cx + h * v[i].c[0] / v[i].c[2]; fy[i] = cy + h * v[i].c[1] / v[i].c[2];
+        col[i] = 0;
+        for (unsigned j = 0; j < 3; j++) {
+            double c = s_sun.rgb[j] * tint[j] * v[i].l + .5;
+            col[i] |= (uint32_t)(c < 0 ? 0 : c > 255 ? 255 : c) << (8 * j);
+        }
+    }
+    for (unsigned i = 1; i + 1 < n; i += 2) {          /* a fan, two triangles at a time */
+        unsigned four = i + 2 < n, at[4] = { 0, i, four ? i + 2 : i + 1, i + 1 }, c = 3 + four;
+        uint32_t q = alloc_words(1 + 2 * c);
+        if (!q) return;
+        for (unsigned k = 0; k < c; k++) {
+            unsigned j = at[k];
+            psx_mod_write_word(q + 4 + 8 * k, k ? col[j] : (four ? 0x3Au : 0x32u) << 24 | col[j]);
+            put_xy(q + 8 + 8 * k, (int)floor(fx[j]), (int)floor(fy[j]), (int32_t)(fx[j] * 65536.),
+                   (int32_t)(fy[j] * 65536.), (int)v[j].c[2]);
+        }
+        add_prim(ot, q, 2 * c);
+    }
+}
+
+static void sun_draw(const Gte *g, uint32_t ot, const double tint[3]) {
+    if (!s_sun.n) return;
+    uint32_t e = alloc_words(4);
+    if (!e) return;
+    psx_mod_write_word(e + 4, 0xE1000200u);     /* drawn last: half and half blending back, the floor's */
+    add_prim(ot, e, 1);
+    for (unsigned i = 0; i < s_sun.n; i++) {
+        const SunPane *p = &s_sun.p[i];
+        const double x[4] = { p->x0 - p->fx, p->x0 + p->fx, p->x1 - p->fx, p->x1 + p->fx };
+        const double z[4] = { p->z0 + p->fz, p->z0 - p->fz, p->z1 + p->fz, p->z1 - p->fz };
+        SunVert v[4][4];
+        for (unsigned r = 0; r < 4; r++)
+            for (unsigned c = 0; c < 4; c++) {
+                for (unsigned j = 0; j < 3; j++)
+                    v[r][c].c[j] = g->t[j] + (g->r[j][0] * x[c] + g->r[j][2] * z[r]) / 4096.;
+                v[r][c].l = c % 3 && r % 3 ? (r < 2 ? p->l0 : p->l1) / 256. : 0;
+            }
+        for (unsigned r = 0; r < 3; r++)
+            for (unsigned c = 0; c < 3; c++) {
+                const SunVert q[4] = { v[r][c], v[r][c + 1], v[r + 1][c + 1], v[r + 1][c] };
+                sun_quad(g, ot, q, tint);
+            }
+    }
+    psx_mod_write_word(e + 12, 0xE1000220u);    /* drawn first: added */
+    add_prim(ot, e + 8, 1);
+}
+
 /* ==== T2TL: a stage fixed to the floor, its tiles drawn here ==== */
 /* The Church (FIXW): the engine gets no tiles (tools/t2_remake_stages.py
  * own_tiles). Its tile drawing (tiles(): each tile's vertices through the
@@ -3354,52 +4112,77 @@ static int glass_on(void) { return s_glass.n > 0; }
  * scenery's frame is the anchor's (src/tekken2/tmst_tekken2_anchor.c: the
  * floor's grid point, unturned), as for the objects. */
 typedef struct { uint8_t slot, layer_b, skipped, pad; uint16_t nv, np; } OwnTileHead;
-static struct {
+typedef struct {
     uint8_t *data;
     unsigned n;
     const uint8_t *tile[256];
-} s_own;
+} OwnTiles;
+/* s_shell, T2SH (Marshall's Dojo): the room's walls and ceiling once more,
+ * under the engine's. That one drops every tile as near to the camera as its
+ * grid's centre: with the fighters far apart the camera stands far back, and
+ * a piece of the ceiling over it was missing (the user's report, 2026-12-29);
+ * in Photo Mode whole walls. Each faces inwards only, so none of them comes
+ * between a camera outside and the fight.
+ * s_room, T2SR: the whole room, in the shell's place while Photo Mode's camera
+ * is free. Turned so far that the grid's centre leaves its cone, the engine
+ * drops every tile: the coat rack, the bench, the posts and the beams went. */
+static OwnTiles s_own, s_shell, s_room;
+enum { SHELL_RANK = 1011 };
 
-static void own_tiles_clear(void) { free(s_own.data); memset(&s_own, 0, sizeof s_own); }
+static void tiles_free(OwnTiles *t) { free(t->data); memset(t, 0, sizeof *t); }
+static void own_tiles_clear(void) { plane_x = 0; plane_done(); glass.on = 0; body_ranges = runs.n = 0; tiles_free(&s_own); tiles_free(&s_shell); tiles_free(&s_room); }
 static int own_tiles_on(void) { return s_own.n > 0; }
 
-static void own_tiles_load(const uint8_t *b, long size) {
+static void tiles_load(OwnTiles *own, const char *id, const uint8_t *b, long size) {
     uint32_t len = 0;
-    const uint8_t *o = section(b, size, "T2TL", &len);
-    own_tiles_clear();
-    if (!o || len < 8 || !(s_own.data = malloc(len))) return;
-    memcpy(s_own.data, o, len);
-    uint32_t n; memcpy(&n, s_own.data + 4, 4);
-    if (n > 256) { own_tiles_clear(); return; }
+    const uint8_t *o = section(b, size, id, &len);
+    if (!o || len < 8 || !(own->data = malloc(len))) return;
+    memcpy(own->data, o, len);
+    uint32_t n; memcpy(&n, own->data + 4, 4);
+    if (n > 256) { tiles_free(own); return; }
     uint32_t at = 8;
     for (uint32_t i = 0; i < n; i++) {
         OwnTileHead h;
-        if (at + 8 > len) { own_tiles_clear(); return; }
-        memcpy(&h, s_own.data + at, 8);
+        if (at + 8 > len) { tiles_free(own); return; }
+        memcpy(&h, own->data + at, 8);
         uint32_t next = at + 8 + 8u * h.nv + (uint32_t)sizeof(Prim) * h.np;
-        if (next > len || h.nv > 0x100) { own_tiles_clear(); return; }
-        s_own.tile[i] = s_own.data + at;
+        if (next > len || h.nv > 0x100) { tiles_free(own); return; }
+        own->tile[i] = own->data + at;
         at = next;
     }
-    s_own.n = n;
-    tmst_log("tekken2: remake extras: the stage's %u tiles drawn by the add-on (fixed to the floor)", n);
+    own->n = n;
+}
+static void own_tiles_load(const uint8_t *b, long size) {
+    uint32_t len = 0;
+    own_tiles_clear();
+    tiles_load(&s_own, "T2TL", b, size);
+    tiles_load(&s_shell, "T2SH", b, size);
+    tiles_load(&s_room, "T2SR", b, size);
+    if (!s_own.n) return;
+    const uint8_t *plane = section(b, size, "T2PL", &len);
+    if (plane && len >= 2 && s_obj.ostage == 204) {
+        int16_t x;
+        memcpy(&x,plane,2);
+        if (x < 0 && x > -4096) plane_x = x;
+    }
+    tmst_log("tekken2: remake extras: %u tiles (%s)", s_own.n, plane_x ? "plane mirror" : "fixed to floor");
 }
 
-static void own_tiles_draw(const Gte *g) {
+static void tiles_draw(const OwnTiles *own, const Gte *g, const Gte *sun_eye, unsigned rank_a, unsigned rank_b) {
     static int sx[256], sy[256], sz[256];
     static int32_t px[256], py[256];
-    if (!s_own.n) return;
+    if (!own->n) return;
     uint32_t ot[2];
     for (int k = 0; k < 2; k++) {               /* ClearOTagR: each entry leads to the one before */
         if (!(ot[k] = alloc_words(16))) return;
         for (unsigned i = 0; i < 16; i++)
             psx_mod_write_word(ot[k] + 4 * i, i ? (ot[k] + 4 * (i - 1)) & 0xFFFFFFu : 0xFFFFFFu);
     }
-    for (unsigned t = 0; t < s_own.n; t++) {
+    for (unsigned t = 0; t < own->n; t++) {
         OwnTileHead h;
-        memcpy(&h, s_own.tile[t], 8);
+        memcpy(&h, own->tile[t], 8);
         if (!h.np || h.skipped || !h.nv) continue;
-        const uint8_t *vp = s_own.tile[t] + 8, *pp = vp + 8u * h.nv;
+        const uint8_t *vp = own->tile[t] + 8, *pp = vp + 8u * h.nv;
         for (unsigned i = 0; i < h.nv; i++) {
             Vert v; memcpy(&v, vp + 8 * i, sizeof v);
             rtps_p(g, v.x, v.y, v.z, &sx[i], &sy[i], &sz[i], &px[i], &py[i]);
@@ -3424,12 +4207,20 @@ static void own_tiles_draw(const Gte *g) {
             emit_prim(slot, &pr, sx, sy, px, py, sz);
         }
     }
-    static const unsigned rank[2] = { 1010, 1021 };
+    if (sun_eye) {                              /* the mirror: on its floor (B), under all that stands on it */
+        static const double cool[3] = { .68, .74, .83 };
+        sun_draw(sun_eye, ot[0] + 4u * 15, cool);
+    }
+    const unsigned rank[2] = { rank_a, rank_b };
     for (int k = 0; k < 2; k++) {               /* entry 0 to the main rank's, the main rank to entry 15 */
         uint32_t r = main_ot(rank[k]);
         psx_mod_write_word(ot[k], (psx_mod_read_word(ot[k]) & 0xFF000000u) | (psx_mod_read_word(r) & 0xFFFFFFu));
         psx_mod_write_word(r, (psx_mod_read_word(r) & 0xFF000000u) | ((ot[k] + 4u * 15) & 0xFFFFFFu));
     }
+}
+
+static void own_tiles_draw(const Gte *g, const Gte *sun_eye) {
+    tiles_draw(&s_own, g, sun_eye, plane_x ? 1014 : 1010, plane_x ? 1014 : 1021);
 }
 
 /* The packets read the upper VRAM half (texpage bit 11, CLUT bit 15) only
@@ -3454,8 +4245,16 @@ uint32_t tmst_tekken2_trusted_memory(unsigned parity, uint32_t *size) {
     return m ? m + BUFFER_BYTES * (parity & 1u) : 0;
 }
 
+/* A BONUS stage at night (True Ogre), once a frame: the storm's thunder and
+ * light on the fighters go on, its lit sky does not (the sky is black), as
+ * the engine has TTT's stage 4 at night. */
+void tmst_tekken2_extras_night(void) {
+    if (s_pack.loaded && !paused()) lightning_tick();
+}
+
 void tmst_tekken2_extras_draw(const CPUState *cpu) {
     if (!s_pack.loaded) return;
+    suit_tick();
     if (!trusted()) return;
     tables();
     Gte g;
@@ -3467,9 +4266,27 @@ void tmst_tekken2_extras_draw(const CPUState *cpu) {
     s_margin = tmst_compat_widescreen_margin();
     if (s_margin < 0) s_margin = 0;
     s_precise = psx_mod_precision_wanted();
-    own_tiles_draw(&g);
+    if (plane_x) {
+        /* Static room is reflected at export. Reflect the live chain transforms
+         * in the same plane. Ranks 1014..1012 sit behind the opaque walls. */
+        glass.on = 0;
+        if (glass_in_view(&g)) {
+            Gte virtual_eye = g;
+            for (int i=0;i<3;i++) {
+                virtual_eye.t[i] += (g.r[i][0] * (2*plane_x)) >> 12;
+                virtual_eye.r[i][0] = -g.r[i][0];
+            }
+            own_tiles_draw(&g, &virtual_eye);
+            objects(&virtual_eye, 1);
+            plane_fighters(&g);
+        }
+        plane_done();
+    } else own_tiles_draw(&g, NULL);
+    tiles_draw(s_room.n && tmst_camera_is_free() ? &s_room : &s_shell, &g, NULL, SHELL_RANK, SHELL_RANK);
     glass_draw(&g);
-    objects(&g);
+    static const double plain[3] = { 1, 1, 1 };
+    sun_draw(&g, main_ot(GLASS_RANK), plain);
+    objects(&g, 0);
     dust(&g);
     feathers(&g);
     fireflies(&g);

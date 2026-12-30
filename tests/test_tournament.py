@@ -360,6 +360,11 @@ class TournamentTest(unittest.TestCase):
         # every Tekken 1 stage has fighters
         self.assertEqual(sorted(set(self.OPTION_T1.values())), list(range(11)))
 
+    def test_option_stages_dr(self):
+        # the DR characters (the user's list): Church Sanctuary / Angkor Wat, Taj Mahal / Venezia, Great Wall / Szechwan
+        dr = {'deviljin': (4, 8), 'lili': (16, 7), 'feng': (9, 9)}
+        self.assertEqual(self.option_stages(dr), {k: (self.T2, t2, t2, self.T1, t1, t1) for k, (t2, t1) in dr.items()})
+
     def test_t2_fighter_music(self):
         """Issue #40: Alex on Kuma's Hills with Roger's beach piece, as Tekken 2's fighter records have it;
         everyone else the stage's, so does the STAGE line's Hills ("-")."""
@@ -673,6 +678,37 @@ class TournamentTest(unittest.TestCase):
         for who in ('ogre', 'trueogre'):
             self.assertEqual(self.cat('native', self.CAT_TTT, 3, who, 0x0f, 0, 0, 0), (2, 0, 0, -1))
             self.assertEqual(self.cat('native', self.CAT_TTT, 3, who, 0, 0, 0, 0), (-1, 0, 1, -1))
+
+    def test_mission_costumes(self):
+        """The Challenge's Missions name the Skin Selector's rows: T3 P1.. are the RP, RK and Start models (Anna's and
+        Mokujin's LP, LK, RP), TTT P1.. the LP and LK; without the model the game's costume on the PS1 one."""
+        def row(cat, number, who, guest=0, have=0x1f):
+            return tuple(map(int, self.run_exe('costume-row', cat, number, who, guest, have)[0].split()))
+        t3, ttt = self.CAT_T3, self.CAT_TTT
+        for args, want in (((t3, 1, 'nina'), (2, 0, 0)), ((t3, 2, 'lei'), (3, 1, 0)), ((t3, 3, 'xiaoyu'), (4, 2, 0)),
+                           ((t3, 3, 'anna'), (2, 0, 0)), ((t3, 1, 'mokujin'), (0, 0, 0)), ((ttt, 2, 'law'), (1, 1, 0)),
+                           ((ttt, 2, 'panda'), (1, 1, 0)), ((t3, 3, 'tiger'), (4, 2, 0)),
+                           ((t3, 1, 'panda'), (3, 1, 0)), ((ttt, 1, 'anna'), (3, 1, 0)), ((ttt, 1, 'mokujin'), (2, 0, 0)),
+                           ((ttt, 3, 'xiaoyu', 0, 0x9f), (7, 0, 0)), ((ttt, 3, 'xiaoyu'), (0, 0, 0)),
+                           ((t3, 1, 'drb', 0, 0), (-1, 0, 1)), ((t3, 3, 'xiaoyu', 0, 0), (-1, 2, 1)),
+                           ((ttt, 2, 'panda', 0, 0), (-1, 1, 1)), ((t3, 3, 'tiger', 0, 0), (-1, 2, 1)),
+                           ((ttt, 3, 'ganryu', 1, 7), (-1, 2, 0)), ((ttt, 3, 'ganryu', 1, 1), (-1, 0, 0)),
+                           ((ttt, 2, 'tetsujin', 1, 5), (-1, 2, 0)), ((ttt, 2, 'unknown', 1, 3), (-1, 1, 0))):
+            self.assertEqual(row(*args), want, args)
+
+    def test_mission_music(self):
+        """A Mission's stage plays its own piece; a Tekken 3 arena, with several owners, the rival's."""
+        for rival, kind, stage, want in (('alex', 1, 14, 't2-console/t2-kuma.bgm t2-arcade/t2-kuma.bgm'),
+                                  ('paul', 2, 0, 't3-console/xa-42 t3-console/xa-42'), ('bryan', 2, 0, 't3-console/xa-23 t3-console/xa-23'),
+                                  ('mokujin', 2, 2, 't3-console/xa-37 t3-console/xa-37'), ('panda', 2, 3, 't3-console/xa-34 t3-console/xa-34'),
+                                  ('baek', 2, 0, 't3-console/xa-42 t3-console/xa-42'), ('drb', 2, 14, 't3-console/xa-22 t3-console/xa-22'),
+                                  ('xiaoyu', 3, 7, 'ttt-console/ps2-school.bgm ttt-arcade/arcade-school.bgm'), ('eddy', 3, 13, 'ttt-console/ps2-eddy.bgm ttt-arcade/arcade-eddy.bgm'),
+                                  ('roger', 4, 6, 't1-console/t2-roger.bgm t1-arcade/t2-roger.bgm'),
+                                  ('law', 5, 0, 't5dr/t5dr-matsuri.bgm t5dr/t5dr-matsuri.bgm'),
+                                  ('law', 5, 1, 't5dr/t5dr-staff-roll.bgm t5dr/t5dr-staff-roll.bgm'),
+                                  ('law', 5, 2, 't5dr/t5dr-haikyo.bgm t5dr/t5dr-haikyo.bgm'),
+                                  ('law', 5, 3, 't1-console/t1-music-12.bgm t1-console/t1-music-12.bgm')):
+            self.assertEqual(self.run_exe('own-music', rival, kind, stage)[0].strip(), want)
 
     def test_boss_intro_files(self):
         """Issue #42: in a cinematic the Expanded reads a native's P1 (costume 0): the boss's own costume's instead."""

@@ -3,7 +3,7 @@
 # "--disable" after the "=" (with or without a title) leaves that music out of the list.
 xa-21 = Anna Williams (T3 Console)
 xa-23 = Bryan Fury (T3 Console)
-xa-22 = Dr. Boskonovitch (T3 Console)
+xa-22 = Dr. Bosconovitch (T3 Console)
 xa-25 = Eddy Gordo (T3 Console)
 xa-03 = EMBU Music
 xa-43 = Fighter Select (T3 Console)

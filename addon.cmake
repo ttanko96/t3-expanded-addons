@@ -5,13 +5,13 @@
 # this folder.
 
 set(TMST_ID "tmst")
-set(TMST_VERSION "1.2.5")
+set(TMST_VERSION "1.3.0")
 # The Expanded's setup rebuilds when this file changes: bump the version at
 # every update.
 # Expanded releases this add-on was tested with (docs/COMPAT.md). Another
 # release still builds and runs: the add-on detects features, not versions,
 # and only notes the release as untested in the log.
-set(TMST_TESTED_WITH "v1.4.1 v1.5.0 v1.5.1 v1.6.0 v1.6.5")
+set(TMST_TESTED_WITH "v1.4.1 v1.5.0 v1.5.1 v1.6.0 v1.6.5 v1.7.0")
 
 # C sources linked into the game (psx-runtime).
 set(TMST_SOURCES
@@ -19,6 +19,7 @@ set(TMST_SOURCES
     src/core/tmst_ui_font.c
     src/core/tmst_ui_font_data.c
     src/core/tmst_overlay.c
+    src/core/tmst_title_font.c
     src/core/tmst_audio.c
     src/core/tmst_music.c
     src/core/tmst_menu.c
@@ -46,6 +47,7 @@ set(TMST_SOURCES
     src/tournament/tmst_tournament_story.c
     src/tournament/tmst_tournament_options.c
     src/tournament/tmst_tournament.c
+    src/challenge/tmst_challenge.c
     src/vsplus/tmst_vsplus.c
     src/vsplus/tmst_vsplus_options.c
     src/tekken2/tmst_tekken2.c
@@ -56,7 +58,6 @@ set(TMST_SOURCES
     src/tekken2/tmst_tekken2_anchor.c
     src/tekken2/tmst_tekken2_wireframe.c
     src/tekken2/tmst_tekken2_bighead.c
-    src/tekken1/tmst_tekken1.c
     src/tekken1/tmst_tekken1_stages.c
     src/skins/tmst_skins_rows.c
     src/skins/tmst_skins_preview.c
@@ -68,6 +69,7 @@ set(TMST_INCLUDE_DIRS
     src/core
     src/compat
     src/tournament
+    src/challenge
     src/legacy
 )
 
@@ -148,6 +150,7 @@ set(TMST_CHAINS
     "func_8003A818|src/core/tmst_camera.c"
     "func_8004F0E4|src/tournament/tmst_tournament.c"
     "func_8004439C|src/tournament/tmst_tournament.c"
+    "func_800448AC|src/tournament/tmst_tournament.c"
     "func_80050450|src/tournament/tmst_tournament.c"
     "func_8003DA8C|src/tournament/tmst_tournament.c"
     "func_800826E8|src/tekken2/tmst_tekken2_stages.c"
@@ -166,6 +169,7 @@ set(TMST_PACKAGES
     tmst.photo-mode
     tmst.tournament
     tmst.vs-plus
+    tmst.challenge
     tmst.tekken2
     tmst.tekken1
     tmst.ui.skin-selector
@@ -178,11 +182,13 @@ set(TMST_PACKAGES
 # holds only the game's mods/ (about 1 MB; the music stays out, ~800 MB:
 # setup/tmst_android.py puts it in).
 set(TMST_STAGED
+    "workspace/bonus-stages|mods/bonus-stages"
     "workspace/t2-stages/classic|mods/t2-stages/classic"
     "workspace/t2-stages/remake|mods/t2-stages/remake"
     "workspace/t2-stages/performance|mods/t2-stages/performance"
     "workspace/t1-stages/classic|mods/t1-stages/classic"
     "data/tournament|mods/tmst-data/data/tournament"
+    "data/challenge|mods/tmst-data/data/challenge"
     "data/photo|mods/tmst-data/data/photo"
     "workspace/jukebox|mods/tmst-data/workspace/jukebox"
     "workspace/skins/t3-models|mods/tmst-data/workspace/skins/t3-models"

@@ -61,6 +61,15 @@ TmstCostume tmst_costume_native_cat(int cat, int number, const char *who, TmstHa
                                     int third_unlocked, int extras, unsigned draw);
 TmstCostume tmst_costume_guest_cat(int cat, int number, unsigned have, int extras, unsigned draw);
 
+/* The very row the Skin Selector names (src/skins/tmst_skins_rows.c; the
+ * Challenge's Missions): T3 P1..P3 a native's TTT1 models RP, RK and Start
+ * (Anna's and Mokujin's LP, LK and RP), TTT P1, P2 its LP and LK (Anna's RK,
+ * Mokujin's RP), P3 the random cell's (Xiaoyu's green; none: LP); Panda T3 the
+ * RK, TTT the LK, whatever the number; a model
+ * not imported: the game's costume on the PS1 model. A guest: the
+ * number-th costume it has, its first without the files. LEGACY is the caller's. */
+TmstCostume tmst_costume_row(int cat, int number, const char *who, int guest, TmstHasVariant has, void *ctx, unsigned have);
+
 /* With the Legacy Costume Pack on (the user's request, 2026-12-19, with issue
  * #42): the bosses' own costume, whatever the player's category or key, in
  * the fights and the intros: T1 Heihachi LEGACY 3; T2 Kazuya TTT P1, Devil

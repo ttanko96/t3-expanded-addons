@@ -44,7 +44,7 @@ static const char *const t2_music[23] = {
 static const char *const ttt_music[15] = {
     "ps2-paul.bgm", "ps2-law.bgm", "ps2-yoshimitsu.bgm", "ps2-xiaoyu.bgm", "ps2-hwoarang.bgm", "ps2-lei.bgm",
     "ps2-ogre.bgm", "ps2-school.bgm", "ps2-jin.bgm", "ps2-nina.bgm", "ps2-eddy.bgm", "ps2-king.bgm",
-    "ps2-heihachi.bgm", NULL, "ps2-unknown.bgm"};
+    "ps2-heihachi.bgm", "ps2-eddy.bgm", "ps2-unknown.bgm"};
 /* The Arcade pieces (issue #9: GAME OPTION's BGM SELECT; t2-music/arcade,
  * ttt-music/arcade). Tekken 3's come from the game's own table (the game side). */
 static const char *const t2_arcade[23] = {
@@ -55,7 +55,7 @@ static const char *const t2_arcade[23] = {
 static const char *const ttt_arcade[15] = {
     "arcade-paul.bgm", "arcade-law.bgm", "arcade-yoshimitsu.bgm", "arcade-xiaoyu.bgm", "arcade-hwoarang.bgm",
     "arcade-lei.bgm", "arcade-ogre.bgm", "arcade-school.bgm", "arcade-jin.bgm", "arcade-nina.bgm", "arcade-eddy.bgm",
-    "arcade-king.bgm", "arcade-heihachi.bgm", NULL, "arcade-unknown.bgm"};
+    "arcade-king.bgm", "arcade-heihachi.bgm", "arcade-eddy.bgm", "arcade-unknown.bgm"};
 typedef struct { const char *key, *piece; } Theme;
 static const Theme t3_music[] = {
     {"paul", "xa-42"}, {"law", "xa-35"}, {"yoshimitsu", "xa-46"}, {"xiaoyu", "xa-45"}, {"hwoarang", "xa-30"},
@@ -113,6 +113,23 @@ const char *tmst_tourney_music(int t, const char *key, int kind, int stage, int 
     return NULL;
 }
 
+const char *tmst_stage_own_music(const char *rival, int kind, int stage, int arcade, const char **cat) {
+    const char *key = NULL;
+    if (kind == TMST_TSTAGE_BONUS) {
+        /* as on the STAGE line; 3, Mountain Training Grounds: Tekken 1's Staff Roll */
+        *cat = stage == 3 ? "t1-console" : "t5dr";
+        return stage == 3 ? "t1-music-12.bgm" : stage == 0 ? "t5dr-matsuri.bgm" :
+               stage == 1 ? "t5dr-staff-roll.bgm" : "t5dr-haikyo.bgm";
+    }
+    int t = kind == TMST_TSTAGE_T1 ? TMST_TOURNEY_T1 : kind == TMST_TSTAGE_T2 ? TMST_TOURNEY_T2 :
+            kind == TMST_TSTAGE_TTT ? TMST_TOURNEY_TTT : TMST_TOURNEY_T3;
+    if (kind == TMST_TSTAGE_T3 && rival)
+        for (const Theme *m = t3_music; m->key && !key; m++) if (!strcmp(m->key, rival)) key = m->key;
+    if (kind == TMST_TSTAGE_T3 && !key)
+        for (const Home *h = tekken3; h->key && !key; h++) if (h->stage == stage) key = h->key;
+    return tmst_tourney_music(t, key, kind, stage, arcade, cat);
+}
+
 static int home(const Home *list, const char *key) {
     for (const Home *h = list; h->key; h++) if (!strcmp(h->key, key)) return h->stage;
     return -1;
@@ -166,7 +183,7 @@ int tmst_t1_tourney_stage(const char *key, int drawn, int *stage) {
 static const Home random_t2[] = {
     {"xiaoyu", 1}, {"panda", 1}, {"jin", 2}, {"bryan", 3}, {"mokujin", 7}, {"tetsujin", 7}, {"gunjack", 8},
     {"drb", 8}, {"gon", 17}, {"eddy", 17}, {"tiger", 17}, {"julia", 19}, {"hwoarang", 20}, {"ogre", 22},
-    {"trueogre", 22}, {"unknown", 22}, {"deviljin", 4}, {NULL, -1}};
+    {"trueogre", 22}, {"unknown", 22}, {"deviljin", 4}, {"lili", 16}, {"feng", 9}, {NULL, -1}};
 
 /* A fighter's Tekken 2 stage: Tekken 2's own (the T2 tournament's), else a
  * newcomer's of the list above; -1 none. */
@@ -205,7 +222,8 @@ static const Home option_t1[] = {
     {"gon", 6}, {"drb", 5},
     {"bruce", 3}, {"lee", 7}, {"kunimitsu", 8}, {"tetsujin", 0}, {"wang", 9}, {"baek", 3}, {"devil", 2},
     {"angel", 2}, {"unknown", 2}, {"jun", 0}, {"jack2", 5}, {"pjack", 5}, {"armorking", 4}, {"kazuya", 1},
-    {"michelle", 4}, {"ganryu", 1}, {"roger", 6}, {"alex", 6}, {"deviljin", 8}, {NULL, -1}};
+    {"michelle", 4}, {"ganryu", 1}, {"roger", 6}, {"alex", 6}, {"deviljin", 8},
+    {"lili", 7}, {"feng", 9}, {NULL, -1}};
 
 int tmst_option_t1_stage(const char *key, int school, int *stage) {
     *stage = -1;

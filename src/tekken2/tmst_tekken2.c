@@ -1,9 +1,8 @@
 /* tmst.tekken2: Tekken 2 Content, what the add-on takes from the player's own
  * Tekken 2 PlayStation disc (the add-on's setup: setup/tmst_setup.py), in one
  * package. Its feature "tekken2" is the package's switch; each part is a
- * feature of its own that requires it (the manifest's requires_feature: the
- * Expanded switches a part off with it and the switch on with a part), shown
- * in the Mods tab's next group, TMST / Tekken 2 Content.
+ * setting of that feature (the manifest's [[option]], its plugin run only
+ * while it is "true"), shown beside the Mods tab's list.
  *
  * Parts:
  *   Music  tools/tekken2_music.py makes the .bgm files of

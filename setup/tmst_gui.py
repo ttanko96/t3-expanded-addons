@@ -22,7 +22,7 @@ sys.path.insert(0, str(ADDON / 'tools'))
 sys.path.insert(0, str(ROOT / 'launcher'))
 
 FONT = 'Segoe UI' if os.name == 'nt' else 'Helvetica Neue' if sys.platform == 'darwin' else 'DejaVu Sans'
-MODS = 'Jukebox · Photo Mode · Tournament Mode · VS Mode+ · Tekken 2 Content · Tekken 1 Content'
+MODS = 'Jukebox · Photo Mode · Tournament Mode · Challenge Mode · VS Mode+ · Tekken 2 Content · Tekken 1 Stages'
 # Where each part of the work sits on the progress bar.
 SETUP_SHARE, CONFIGURE_SHARE = 0.30, 0.08
 STEP_TEXT = {
@@ -36,6 +36,7 @@ STEP_TEXT = {
     'tekken2_remake_pictures': ('Opening the Tekken 2 Remake backgrounds', 'With your Tekken 2 disc. A few seconds.'),
     'tekken2_remake_stages': ('Building the Tekken 2 Remake stages', 'From your Tekken 2 disc and tekken3.zip: the remade stages. A few minutes.'),
     'tekken2_performance_stages': ('Making the Tekken 2 Performance stages', 'The Remake backgrounds on the plain floor, for slower computers. A few seconds.'),
+    'bonus_stages': ('Building Challenge Mode’s bonus stages', 'Four stages, opened with your tekken3.zip. Under a minute.'),
     'ttt_ps2_music': ('Making the Jukebox’s TTT console music', 'From the TTT PS2 music the Expanded’s setup imported. The first time takes a minute.'),
     'ttt_arcade_music': ('Making the Jukebox’s TTT arcade music', 'Rendered from tektagt.zip’s music with the Expanded’s compiler.'),
     'tekken5dr_music': ('Making the Jukebox’s Tekken 5 DR music', 'From the Dark Resurrection ISO the Expanded’s setup was given.'),

@@ -64,6 +64,59 @@ class SetupTest(unittest.TestCase):
         self.assertLess(names.index('tekken2_remake_pictures'), names.index('tekken2_remake_stages'))
         self.assertLess(names.index('tekken2_disc'), names.index('legacy_costumes'))   # its tiger
 
+    def test_bonus_stages_each_on_its_own(self):
+        self.assertIn('bonus_stages', [s.__name__ for s in tmst_setup.STEPS])
+        sys.path.insert(0, str(ADDON / 'tools'))
+        try:
+            import takkle_towns, marshall_laws_dojo, mountain_training, ogres_colosseum
+        except ImportError as error:
+            self.skipTest(str(error))
+        tools = (takkle_towns, marshall_laws_dojo, mountain_training, ogres_colosseum)
+        built = []
+
+        def builder(name, fails=False):
+            def build(out, *game):
+                built.append(name)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(b'pack')
+                if fails:
+                    raise SystemExit('does not fit')
+            return build
+        with tempfile.TemporaryDirectory() as tmp:
+            state, zipped = Path(tmp), Path(tmp) / 'tekken3.zip'
+            zipped.write_bytes(b'zip')
+            outs = [state / 'bonus-stages' / t.OUTPUT.name for t in tools]
+            patches = [mock.patch.multiple(t, OUTPUT=out, build=builder(t.__name__, t is marshall_laws_dojo))
+                       for t, out in zip(tools, outs)]
+            import bonus_pictures
+            patches += [mock.patch.object(bonus_pictures, 'zip_key', lambda path: b'key'),
+                        mock.patch.object(tmst_setup, 'STATE', state), mock.patch.object(tmst_setup, 'log'),
+                        mock.patch.object(takkle_towns.packs, 'storm_pack', lambda root=None: None)]
+            for p in patches:
+                p.start()
+                self.addCleanup(p.stop)
+            with mock.patch.object(takkle_towns.packs, 'tekken3_zip', lambda: zipped):
+                tmst_setup.bonus_stages()
+                self.assertEqual(built, [t.__name__ for t in tools])        # one fails, the others are made
+                self.assertEqual([out.is_file() for out in outs], [True, False, True, True])
+                self.assertFalse(list(state.glob('bonus-stages/*.part')))
+                built.clear()
+                tmst_setup.bonus_stages()
+                self.assertEqual(built, ['marshall_laws_dojo'])             # the failed one again
+            built.clear()
+            with mock.patch.object(takkle_towns.packs, 'tekken3_zip', lambda: None):
+                tmst_setup.bonus_stages()
+            self.assertEqual(([out.is_file() for out in outs], built), ([False]*4, []))     # their pictures need it
+            with mock.patch.object(takkle_towns.packs, 'tekken3_zip', lambda: zipped):
+                tmst_setup.bonus_stages()
+                self.assertEqual(len(built), 4)
+
+                def another(path):
+                    raise ValueError('another version')
+                with mock.patch.object(bonus_pictures, 'zip_key', another):
+                    tmst_setup.bonus_stages()
+            self.assertFalse(any(out.is_file() for out in outs))
+
     def test_the_expanded_python_the_bundled_one_first(self):
         windows = tmst_setup.os.name == 'nt'
         with tempfile.TemporaryDirectory() as tmp:

@@ -117,7 +117,10 @@ class Runtime(unittest.TestCase):
         import re
         c = (ADDON / 'src/tekken2/tmst_tekken2_stages.c').read_text(encoding='utf-8')
         table = re.search(r'names\[ALL_STAGES\] = \{(.*?)\};', c, re.S).group(1)
-        self.assertEqual(re.findall(r'"([^"]+)"', table)[-len(t1.NAMES):], [n.upper() for n in t1.NAMES])
+        names = re.findall(r'"([^"]+)"', table)
+        first = len(t2.NAMES)
+        self.assertEqual(names[first:first + len(t1.NAMES)], [n.upper() for n in t1.NAMES])
+        self.assertEqual(names[first + len(t1.NAMES):], ["TAKKLE TOWN'S", "MARSHALL'S DOJO", "COLOSSEUM RUINS", "MOUNTAIN TRAINING GROUNDS"])
         self.assertIn(f'T1_STAGES = {len(t1.NAMES)}', c)
         addon = (ADDON / 'addon.cmake').read_text(encoding='utf-8')
         self.assertIn(f'workspace/t1-stages/{t1.CLASSIC}|mods/t1-stages/{t1.CLASSIC}', addon)

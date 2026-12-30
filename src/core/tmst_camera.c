@@ -151,6 +151,10 @@ static int behind(uint32_t record) {
     double depth = (fx - ours.x) * -sin(a) + (fz - ours.z) * cos(a);   /* along the view, on the floor plane */
     return depth < NEAR;
 }
+/* Player p's drawing left out for our eye's place (the dojo's mirror still
+ * shows it, src/tekken2/tmst_tekken2_extras.c). */
+int tmst_camera_is_free(void) { return free_on != 0; }
+int tmst_camera_left_out(int p) { return free_on && !fighters_hidden && behind(p ? P2 : P1); }
 extern void __tmst_chain_func_8003A818(CPUState *cpu);
 #ifdef TMST_BRIDGE_func_8003A818
 extern void __real_func_8003A818(CPUState *cpu);
@@ -160,16 +164,26 @@ void __tmst_chain_func_8003A818(CPUState *cpu) { __real_func_8003A818(cpu); }
  * fighter's drawing, entry and return. */
 int tmst_t2wf_draw_begin(uint32_t record) __attribute__((weak));
 void tmst_t2wf_draw_end(uint32_t record) __attribute__((weak));
+/* The round's end (0x8003CB84) sets the fighters' end poses with this same
+ * routine, and the game draws both again on the same frame (0x8002BA64). P1's
+ * shadow packets, linked twice with P2's between, closed the drawing list
+ * into a circle, walked up to its cap: a stall of 70-90 ms at each K.O. The
+ * game's own "draw nothing" word is set for those two calls: the pose is set,
+ * the drawing left to the usual one. */
+enum { DRAW_SKIP = 0x800adca4u, END_POSE_P1 = 0x8003d1c8u, END_POSE_P2 = 0x8003d1d0u };
 void __wrap_func_8003A818(CPUState *cpu) {
     static uint32_t ret, sp, record;
-    static int around;
+    static int around, undrawn;
     if (cpu->pc == 0 && free_on && (fighters_hidden || behind(cpu->gpr[4]))) { cpu->pc = cpu->gpr[31]; return; }
     if (cpu->pc == 0 || cpu->pc == 0x8003a818u) {
         record = cpu->gpr[4]; ret = cpu->gpr[31]; sp = cpu->gpr[29];
         /* (not under our free camera: a photo shows the fighters as they are) */
         around = !free_on && tmst_t2wf_draw_begin && tmst_t2wf_draw_begin(record);
+        undrawn = (ret == END_POSE_P1 || ret == END_POSE_P2) && !psx_mod_read_word(DRAW_SKIP);
+        if (undrawn) psx_mod_write_word(DRAW_SKIP, 1);
     }
     __tmst_chain_func_8003A818(cpu);
+    if (undrawn && cpu->pc == ret && cpu->gpr[29] == sp) { undrawn = 0; psx_mod_write_word(DRAW_SKIP, 0); }
     if (!around || cpu->pc != ret || cpu->gpr[29] != sp) return;
     around = 0;
     tmst_t2wf_draw_end(record);

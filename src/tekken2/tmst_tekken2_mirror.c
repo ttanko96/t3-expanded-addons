@@ -8,10 +8,11 @@
  * frame, on upright panels (opaque here), the picture squeezed but not
  * flipped. Tekken 3 draws into its one frame buffer (368 x 480 at 0, 0): at
  * each frame's end a copy of the screen under the gauges goes into the
- * arena's VRAM (x 576..831; the PS1 arena's own pictures, which the stage
- * engine never draws), and the next frame's panels show it, column k on
- * panel k, a frame late as in Tekken 2: the mirror seen in it is Tekken 2's
- * endless row of mirrors. The copy is linked at the end of the ordering
+ * arena's VRAM (x 512..767; the PS1 arena's own pictures, which the stage
+ * engine never draws; not from 768 on, issue #56: player 1's portrait lies
+ * there, not loaded again for a Team Battle's winner), and the next frame's
+ * panels show it, column k on panel k, a frame late as in Tekken 2: the mirror
+ * seen in it is Tekken 2's endless row of mirrors. The copy is linked at the end of the ordering
  * table's rank 9 (after the fighters, before the captions at rank 8), the
  * panels at rank 1022 (after the far background, under the floor: only the
  * fighters come in front of them), once the engine has drawn the stage
@@ -57,7 +58,7 @@ int tmst_tekken1_screen_on(void);       /* Stadium's big screen: its copy at the
 
 enum { CAMERA = 0x800a85c0, SIN_PS1 = 0x8001e8c4, COS_PS1 = 0x8001f0c4, DRAWENV = 0x800a8c54,
        FRAME_PARITY = 0x800adefc, CAMERA_Y0 = 0x80025138, CAMERA_Y0_AT = 0x800b0460 };
-enum { MIRROR_TOP = 96, MIRROR_BOTTOM = 468, MIRROR_RANK = 9, PANEL_RANK = 1022, MIRROR_X = 576, MIRROR_W = 256,
+enum { MIRROR_TOP = 96, MIRROR_BOTTOM = 468, MIRROR_RANK = 9, PANEL_RANK = 1022, MIRROR_X = 512, MIRROR_W = 256,
        MIRROR_ROWS = 368, MIRROR_SPLIT = 256, MIRROR_LOW = 480 - MIRROR_SPLIT,
        COPY_PIECES = 8, COPY_ENV_WORDS = 7, COPY_BACK_WORDS = 4, COPY_PIECE_WORDS = 10,
        COPY_BYTES = (COPY_ENV_WORDS + COPY_BACK_WORDS + COPY_PIECES * COPY_PIECE_WORDS) * 4,
@@ -587,10 +588,22 @@ void __tmst_chain_func_80036CAC(CPUState *cpu) { __real_func_80036CAC(cpu); }
 #endif
 void tmst_t2bh_draw_begin(uint32_t row);          /* src/tekken2/tmst_tekken2_bighead.c (issue #30) */
 void tmst_t2bh_draw_end(void);
+/* Marshall's Dojo's mirror (src/tekken2/tmst_tekken2_extras.c): the part
+ * drawn, and what its drawing put at the front (rank 1). */
+int tmst_plane_wanted(void);
+void tmst_plane_part(uint32_t row, uint32_t packet, unsigned part, uint32_t actor, const CPUState *cpu);
+void tmst_plane_front(uint32_t head, uint32_t before, uint32_t actor);
 static void chain_80036CAC(CPUState *cpu) {
-    if (cpu->pc == 0 || cpu->pc == 0x80036cacu) tmst_t2bh_draw_begin(cpu->gpr[4]);
+    int entry = cpu->pc == 0 || cpu->pc == 0x80036cacu, plane = entry && tmst_plane_wanted();
+    uint32_t row = cpu->gpr[4], packet = cpu->gpr[5], slot = cpu->gpr[6] + 4, part = cpu->gpr[19], actor = cpu->gpr[20];
+    uint32_t before = plane ? psx_mod_read_word(slot) & 0xffffffu : 0;
+    if (entry) tmst_t2bh_draw_begin(row);
     __tmst_chain_func_80036CAC(cpu);
     tmst_t2bh_draw_end();
+    if (!plane) return;
+    tmst_plane_part(row, packet, part, actor, cpu);
+    uint32_t head = psx_mod_read_word(slot) & 0xffffffu;
+    if (head != before && head >= APERTURE) tmst_plane_front(head, before, actor);
 }
 void __wrap_func_80036CAC(CPUState *cpu) {
     int32_t at[6];

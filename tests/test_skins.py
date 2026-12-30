@@ -258,13 +258,28 @@ class PreviewTest(unittest.TestCase):
     def test_t3_costume_model(self):
         # a T3 row's preview: the TTT1 model of the Tekken 3 costume (Jin's punch costume: RP, P3)
         tris, opaque = self.draw(TTT1 / 'Jin-Native-TTT1-arcade-P3.3dm', TTT1 / 'Jin-Native-TTT1-arcade-P3.tim', 0, 'Jin', 0)
-        self.assertGreater(tris, 900)
+        self.assertGreater(tris, 700)           # those facing the camera (L22)
         self.assertGreater(opaque, 10000)
 
     def test_ttt_model(self):
         tris, opaque = self.draw(TTT1 / 'Jin-Native-TTT1-arcade-P1.3dm', TTT1 / 'Jin-Native-TTT1-arcade-P1.tim', 0, 'Jin', 0)
-        self.assertEqual(tris, 1242)
+        self.assertEqual(tris, 753)             # of 1242, those facing the camera (L22)
         self.assertGreater(opaque, 12000)
+
+    def test_polygons_turned_away(self):
+        # L22: Feng's apron is two sheets in one plane, the cloth and its grey lining: with both drawn
+        # they flickered through each other as he breathed. His cloth's gold stays put through the stance.
+        model = TTT1 / 'Feng-DR-arcade-P1'
+        if not Path(f'{model}.3dm').is_file():
+            self.skipTest('no Tekken 5 DR content')
+        out, gold = Path(self.tmp.name) / 'p.raw', []
+        for frame in range(0, 36, 6):
+            subprocess.run([str(self.exe), 'preview', f'{model}.3dm', f'{model}.tim', '0', str(TTT1 / 'Feng-DR-idle.poses'), str(frame),
+                            '0', str(EXE), '180', '300', str(out), '-0.9', f'{model}.acc', '33'], check=True, capture_output=True)
+            px = out.read_bytes()
+            box = [px[(y * 180 + x) * 4:(y * 180 + x) * 4 + 3] for y in range(155, 235) for x in range(65, 95)]     # b, g, r
+            gold.append(sum(r > 120 and r - b > 60 for b, g, r in box))
+        self.assertGreater(min(gold), max(gold) * 0.8, gold)
 
     def test_gon_and_drb_tekken3_models(self):
         # their Tekken 3 models from the disc (tools/t3_models.py, the setup) in Paul's and Bryan's idle;
@@ -316,8 +331,39 @@ class PreviewTest(unittest.TestCase):
                            check=True, capture_output=True, text=True)
         tris, opaque, frames, springs = map(int, r.stdout.split())
         self.assertEqual(frames, 152)         # 38 + 76 + 38
-        self.assertEqual(springs, 3)          # his dreadlocks
+        self.assertEqual(springs, self.swinging(TTT1 / 'Eddy-Native-TTT1-arcade-P1.acc'))   # his dreadlocks
         self.assertGreater(opaque, 8000)
+
+    @staticmethod
+    def swinging(acc):
+        b = Path(acc).read_bytes()
+        return sum(b[8 + i * 28:10 + i * 28] != b'\xff\xff' for i in range(b[4]))
+
+    def test_accessories_on_their_own_bone(self):
+        # L17: the import's version 32 (B199) puts the pieces beyond four on bones 22 and 23 (rows 25
+        # and 26) and writes six springs and the bones those two hang from. Xiaoyu's P2: her pigtail
+        # went through her face to her chest with the file refused.
+        model = TTT1 / 'Xiaoyu-Native-TTT1-arcade-P2'
+        acc = Path(f'{model}.acc').read_bytes()
+        if acc[4] != 6:
+            self.skipTest('an import before version 32')
+        def picture(data):
+            f, out = Path(self.tmp.name) / 'own.acc', Path(self.tmp.name) / 'own.raw'
+            f.write_bytes(data)
+            r = subprocess.run([str(self.exe), 'preview', f'{model}.3dm', f'{model}.tim', '0', str(TTT1 / 'Xiaoyu-TTT1-idle.poses'),
+                                '10', '0', str(EXE), '180', '300', str(out), '-0.9', str(f), '33'],
+                               check=True, capture_output=True, text=True)
+            return int(r.stdout.split()[3]), out.read_bytes()
+        whole = self.swinging(f'{model}.acc')
+        springs, right = picture(acc)
+        self.assertEqual(springs, whole)
+        end = 8 + 6 * 28
+        # no parents, or a parent posed after its bone: that bone stays on its host, the others swing
+        for data in (acc[:end], acc[:end] + b'\x16\xff\0\0'):
+            springs, other = picture(data)
+            self.assertEqual(springs, whole - 1)
+            self.assertNotEqual(other, right)
+        self.assertEqual(picture(acc[:end - 1])[0], 0)       # cut short: refused
 
 
 @unittest.skipUnless(compiler() and EXE.is_file(), 'no compiler or disc')

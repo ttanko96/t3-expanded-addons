@@ -12,6 +12,15 @@ enum { LINE = 0xff4a4a50u, LINE_WON = 0xffe8b830u, LINE_OTHER = 0xffa89860u, LIN
 static const char *const round_names[TMST_BRACKET_ROUNDS] = {"FIRST ROUND", "QUARTER FINAL", "SEMI FINAL", "FINAL",
                                                              "GRAND FINAL"};
 
+/* A centred line that must stay `room` wide: smaller only where it would not
+ * fit (EMILIE DE ROCHEFORT's lines). */
+enum { LINE_ROOM = ART_SAFE_W - 20, NAME_ROOM = 298 };
+static void text_within(const char *s, int cx, int y, int scale, int room, uint32_t colour) {
+    int width = art_text_width(s, scale);
+    if (width > room) { int fit = scale * room / width; y += (scale - fit) * 24 / 200; scale = fit; }
+    art_text(s, cx, y, 1, scale, colour);
+}
+
 /* ---- the pyramid ----
  * Level 0: the 16 slots; level L (1..4): the winners of the matches of round
  * L - 1, in bracket order (match j of round 0, 8 + j, 12 + j, 14). The boss
@@ -138,9 +147,9 @@ void screen_match_point(int match, int *x, int *y) {
 
 void screen_progress(const ScreenProgress *s) {
     art_background("progress");
-    art_text(s->tourney, ART_W / 2, 18, 1, 80, 0);
+    art_text(s->tourney, ART_W / 2, 18, 1, 80, ART_GOLD_INK);
     int r = s->next >= 0 ? tmst_bracket_round(s->next) : -1;
-    if (r >= 0) art_text(round_names[r], ART_W / 2, 42, 1, 55, WHITE);
+    if (r >= 0) art_text(round_names[r], ART_W / 2, 42, 1, 55, ART_SILVER_INK);
     pyramid(s);
     art_fill(0, 424, ART_W, 56, STRIP);
     if (s->next >= 0) {
@@ -148,7 +157,7 @@ void screen_progress(const ScreenProgress *s) {
         if (s->next == TMST_GRAND_FINAL) b = s->bracket->boss;
         char line[96];
         snprintf(line, sizeof line, "%s  VS  %s", a >= 0 ? s->roster->name(a) : "", b >= 0 ? s->roster->name(b) : "");
-        art_text(line, ART_W / 2, 428, 1, 70, WHITE);
+        text_within(line, ART_W / 2, 428, 70, LINE_ROOM, WHITE);
     }
     if (s->prompt) art_text(s->prompt, ART_SAFE_X + ART_SAFE_W - 4, 456, 2, 50, DIM);
 }
@@ -172,7 +181,7 @@ int screen_story(const ScreenProgress *s, TmstStory *story, int offset) {
     if (story->wrapped_w != STORY_TW) tmst_story_wrap(story, STORY_TW, story_width, NULL);
     art_fill(STORY_X, STORY_Y, STORY_W, STORY_H, 0xa0000000u);
     art_frame(STORY_X, STORY_Y, STORY_W, STORY_H, 2, 0xffe8b830u);
-    art_text(story->title, ART_W / 2, STORY_Y + 14, 1, 90, 0);
+    art_text(story->title, ART_W / 2, STORY_Y + 14, 1, 90, ART_GOLD_INK);
     art_fill(STORY_X + 24, STORY_Y + 44, STORY_W - 48, 1, 0xff8a7030u);
     int height = 0;
     for (int i = 0; i < story->lines; i++) height += story->out[story->line[i]] ? STORY_LINE : STORY_GAP;
@@ -222,25 +231,25 @@ void screen_match(const ScreenProgress *s, int match) {
     tmst_bracket_fighters(s->bracket, match, &a, &b);
     if (match == TMST_GRAND_FINAL) { a = s->bracket->player; b = s->bracket->boss; }
     if (b == s->bracket->player) { int k = a; a = b; b = k; }
-    art_text(s->tourney, ART_W / 2, 20, 1, 70, 0);
-    art_text(round_names[r], ART_W / 2, 44, 1, 100, WHITE);
+    art_text(s->tourney, ART_W / 2, 20, 1, 70, ART_GOLD_INK);
+    art_text(round_names[r], ART_W / 2, 44, 1, 100, ART_SILVER_INK);
     big_face(s, a, 150, 96, 220, 252, ART_PLAIN);
     big_face(s, b, ART_W - 150 - 220, 96, 220, 252, ART_MIRROR);
     art_frame(147, 93, 226, 258, 3, 0xffe8b830u);
     art_frame(ART_W - 150 - 223, 93, 226, 258, 3, 0xffd03030u);
-    art_text("VS", ART_W / 2, 196, 1, 200, RED);
-    art_text(a >= 0 ? s->roster->name(a) : "", 260, 360, 1, 80, WHITE);
-    art_text(b >= 0 ? s->roster->name(b) : "", ART_W - 260, 360, 1, 80, WHITE);
+    art_text("VS", ART_W / 2, 196, 1, 200, ART_BIG_SILVER);
+    text_within(a >= 0 ? s->roster->name(a) : "", 260, 360, 80, NAME_ROOM, WHITE);
+    text_within(b >= 0 ? s->roster->name(b) : "", ART_W - 260, 360, 80, NAME_ROOM, WHITE);
     if (s->prompt) art_text(s->prompt, ART_W / 2, 440, 1, 60, DIM);
 }
 
 void screen_champion(const ScreenProgress *s, const char *unlocked) {
     art_background("champion");
-    art_text("CHAMPION", ART_W / 2, 20, 1, 200, 0);
-    art_text(s->tourney, ART_W / 2, 74, 1, 70, WHITE);
+    art_text("CHAMPION", ART_W / 2, 20, 1, 200, ART_BIG_GOLD);
+    art_text(s->tourney, ART_W / 2, 74, 1, 70, ART_GOLD_INK);
     big_face(s, s->bracket->player, 150, 106, 220, 252, ART_PLAIN);
     art_frame(146, 102, 228, 260, 4, 0xffe8b830u);
-    art_text(s->roster->name(s->bracket->player), 260, 368, 1, 80, GOLD);
+    text_within(s->roster->name(s->bracket->player), 260, 368, 80, NAME_ROOM, GOLD);
     int bx = 520, by = 150, bw = 176, bh = 202;
     big_face(s, s->bracket->boss, bx, by, bw, bh, ART_GREY | ART_MIRROR);
     for (int i = -3; i <= 3; i++) {                           /* crossed out */
@@ -262,7 +271,7 @@ void screen_champion(const ScreenProgress *s, const char *unlocked) {
 void screen_over(const ScreenProgress *s) {
     art_background("over");
     art_text("TOURNAMENT OVER", ART_W / 2, 18, 1, 80, RED);
-    art_text(s->tourney, ART_W / 2, 42, 1, 55, WHITE);
+    art_text(s->tourney, ART_W / 2, 42, 1, 55, ART_GOLD_INK);
     ScreenProgress p = *s;
     p.over = 1; p.next = -1;
     pyramid(&p);
@@ -272,7 +281,7 @@ void screen_over(const ScreenProgress *s) {
     if (m >= 0) {
         snprintf(line, sizeof line, "ELIMINATED BY %s  %s", s->roster->name(s->bracket->winner[m]),
                  round_names[tmst_bracket_round(m)]);
-        art_text(line, ART_W / 2, 428, 1, 60, WHITE);
+        text_within(line, ART_W / 2, 428, 60, LINE_ROOM, WHITE);
     }
     if (champ >= 0) {
         snprintf(line, sizeof line, "CHAMPION  %s", s->roster->name(champ));

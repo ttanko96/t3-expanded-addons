@@ -135,8 +135,8 @@ static uint16_t previous[2] = {B_ALL, B_ALL}, hold[2];
 /* The row each slot took for each fighter (kind + 1, 0 none), kept from the
  * pick to the fights, until the modes menu: a Team Battle's members, the
  * tournament's picks before each match. */
-static struct { unsigned char kind, number, index, costume; signed char skin, variant, card;
-                unsigned char filled; } chosen[2][IDS];      /* filled: drawn for a Team Battle's place, no button pressed */
+static struct { int kind, number, index; unsigned costume; int skin, variant, card;   /* int: no row or card cut (local 16) */
+                int filled; } chosen[2][IDS];      /* filled: drawn for a Team Battle's place, no button pressed */
 static unsigned frame;
 
 static int same_files(unsigned id, int a, int b);
@@ -172,8 +172,8 @@ int tmst_skins_extras(unsigned id, int *skins, unsigned *costumes, int max) {
  * listed (the launcher's mods/state.toml, as Jarkins reads it), and a guest's
  * costume that only a pack brings (not in the TTT1 import) is no TTT row: it
  * is that pack's card. Read once, from the files Jarkins stages: nothing of
- * its code is called. ---- */
-enum { CARDS_MAX = 64 };
+ * its code is called but the model a CPU side's pack names (model_hook, local 16). ---- */
+enum { CARDS_MAX = 256 };      /* local 16: was 64, Jarkins 0.4.0 stages 39 */
 typedef struct {
     int character, costume, model;   /* costume 1..3 (a guest's pack), the pack's model key (a native's: skin.txt) */
     char name[40], key[24], folder[96];
@@ -185,15 +185,18 @@ static int addon_cards = -1;
  * One it never saved keeps its manifest's default (Jarkins' skin packs: on), and no
  * file at all means nothing is off. */
 static int state_switched_off(const char *id) {
-    char path[4300], line[512], package[160] = "", needle[160];
+    char path[4300], line[512], package[160] = "";
     snprintf(path, sizeof path, "%smods/state.toml", tmst_files_game_dir());
-    snprintf(needle, sizeof needle, "\"%s\"", id);
     FILE *f = fopen(path, "rb");
     int off = 0, feature = 0;
     while (f && !off && fgets(line, sizeof line, f)) {
         if (!strncmp(line, "[[", 2)) { feature = !strncmp(line, "[[feature]]", 11); package[0] = 0; continue; }
-        if (feature && !strncmp(line, "package_id", 10)) snprintf(package, sizeof package, "%s", line);
-        else if (feature && strstr(package, needle) && strstr(line, "enabled") && strstr(line, "false")) off = 1;
+        if (!feature) continue;
+        if (!strncmp(line, "package_id", 10)) {        /* its quoted id, whole: no prefix of another (local 16) */
+            const char *a = strchr(line, '"'), *b = a ? strchr(a + 1, '"') : NULL;
+            package[0] = 0;
+            if (b) snprintf(package, sizeof package, "%.*s", (int)(b - a - 1), a + 1);
+        } else if (!strcmp(package, id) && strstr(line, "enabled") && strstr(line, "false")) off = 1;
     }
     if (f) fclose(f);
     return off;
@@ -207,17 +210,20 @@ static void cards_load(void) {
     addon_cards = 0;
     const char *base = tmst_files_game_dir();
     char path[4300], line[512];
+    int full = 0;
     /* A guest's packs: mods/jarkins-data/guest-cards.txt, "ID|Key|CARD|costume|folder"; a pack is on
      * unless the launcher saved jarkins.guest.<folder> switched off (it lists a package switched off
      * too, with its feature's enabled = false: the user's report, 2026-12-13). */
     snprintf(path, sizeof path, "%smods/jarkins-data/guest-cards.txt", base);
     FILE *f = fopen(path, "rb");
-    while (f && fgets(line, sizeof line, f) && addon_cards < CARDS_MAX) {
+    while (f && fgets(line, sizeof line, f)) {
+        trim_line(line);
+        if (!line[0] || line[0] == '#') continue;
+        if (addon_cards >= CARDS_MAX) { full = 1; break; }
         AddonCard *c = &addon_card[addon_cards];
         memset(c, 0, sizeof *c);
-        trim_line(line);
-        if (line[0] == '#' || sscanf(line, "%d|%23[^|]|%39[^|]|%d|%95s", &c->character, c->key, c->name, &c->costume,
-                                     c->folder) != 5) continue;
+        if (sscanf(line, "%d|%23[^|]|%39[^|]|%d|%95s", &c->character, c->key, c->name, &c->costume,
+                   c->folder) != 5) continue;
         char id[160];
         snprintf(id, sizeof id, "jarkins.guest.%s", c->folder);
         c->enabled = !state_switched_off(id);
@@ -231,11 +237,12 @@ static void cards_load(void) {
     snprintf(path, sizeof path, "%smods/skins", base);
     DIR *d = opendir(path);
     struct dirent *e;
-    while (d && (e = readdir(d)) && addon_cards < CARDS_MAX) {
+    while (d && (e = readdir(d))) {
         if (e->d_name[0] == '.') continue;
         char file[4500];
         snprintf(file, sizeof file, "%s/%s/skin.txt", path, e->d_name);
         if (!(f = fopen(file, "rb"))) continue;
+        if (addon_cards >= CARDS_MAX) { fclose(f); full = 1; break; }
         AddonCard *c = &addon_card[addon_cards];
         memset(c, 0, sizeof *c);
         c->character = -1; c->model = -1;
@@ -252,6 +259,7 @@ static void cards_load(void) {
         addon_cards++;
     }
     if (d) closedir(d);
+    if (full) tmst_log("skins: more than %d add-on cards; the rest are left out", CARDS_MAX);
     for (int i = 0; i < addon_cards; i++)
         tmst_log("skins: an add-on's card \"%s\" (fighter %d, %s%s)", addon_card[i].name, addon_card[i].character,
                  addon_card[i].folder, addon_card[i].enabled ? "" : ", switched off");
@@ -403,7 +411,7 @@ static int gallery_take(unsigned slot, unsigned id, int card) {
         return 0;
     }
     Tekken3OutfitView v = __real_tekken3_outfits_view((int)slot);
-    for (int i = 0; i < IDS && v.index != card; i++) {
+    for (int i = 0; i < v.count && v.index != card; i++) {   /* v.count: every card reached (local 16) */
         if (!tekken3_outfits_cycle((int)slot, 1)) break;
         v = __real_tekken3_outfits_view((int)slot);
     }
@@ -478,19 +486,19 @@ static void take(unsigned slot, unsigned pad) {
     const TmstSkinRow *r = &q->rows[q->index];
     char label[16];
     tmst_skin_row_label(r, label, sizeof label);
-    chosen[slot][q->id].kind = (unsigned char)(r->kind + 1);
-    chosen[slot][q->id].number = (unsigned char)r->number;
-    chosen[slot][q->id].index = (unsigned char)q->index;
-    chosen[slot][q->id].skin = (signed char)(r->kind == TMST_ROW_EXTRA ? r->skin : -1);
-    chosen[slot][q->id].variant = (signed char)r->variant;
-    chosen[slot][q->id].costume = (unsigned char)r->costume;
+    chosen[slot][q->id].kind = (int)(r->kind + 1);
+    chosen[slot][q->id].number = (int)r->number;
+    chosen[slot][q->id].index = (int)q->index;
+    chosen[slot][q->id].skin = (int)(r->kind == TMST_ROW_EXTRA ? r->skin : -1);
+    chosen[slot][q->id].variant = (int)r->variant;
+    chosen[slot][q->id].costume = (unsigned)r->costume;
     chosen[slot][q->id].card = -1;
     chosen[slot][q->id].filled = 0;
     q->open = 0;
     q->press = r->button; q->inject = INJECT_POLLS; q->pad = (int)pad; q->progress = progress(slot);
     if (r->kind == TMST_ROW_EXTRA && r->card >= 0) {
         int taken = take_card(slot, pad, q->id, r->card);
-        if (taken) chosen[slot][q->id].card = (signed char)r->card;
+        if (taken) chosen[slot][q->id].card = (int)r->card;
         /* The gallery presses its own button: none of ours (inject 0, the first poll nothing). */
         if (taken == 1) { q->press = 0; q->inject = 1; }
         if (!taken) tmst_log("skins: P%u's %s is the plain costume this time (no card taken)", slot + 1, label);
@@ -883,19 +891,24 @@ static void fill_member(unsigned p, unsigned id, unsigned costume, int cpu) {
         return;
     }
     char label[16];
-    chosen[p][id].kind = (unsigned char)(rows[i].kind + 1); chosen[p][id].number = (unsigned char)rows[i].number;
-    chosen[p][id].variant = (signed char)rows[i].variant; chosen[p][id].costume = (unsigned char)rows[i].costume;
-    if (rows[i].kind == TMST_ROW_EXTRA) chosen[p][id].skin = (signed char)rows[i].skin;
+    chosen[p][id].kind = (int)(rows[i].kind + 1); chosen[p][id].number = (int)rows[i].number;
+    chosen[p][id].variant = (int)rows[i].variant; chosen[p][id].costume = (unsigned)rows[i].costume;
+    if (rows[i].kind == TMST_ROW_EXTRA) chosen[p][id].skin = (int)rows[i].skin;
     if (rows[i].kind == TMST_ROW_EXTRA && rows[i].card >= 0) {            /* an add-on's card: cards_tick takes it */
         unsigned c = rows[i].costume; int variant;
         card_dress(id, rows[i].card, &c, &variant);
-        chosen[p][id].card = (signed char)rows[i].card; chosen[p][id].costume = (unsigned char)c;
-        chosen[p][id].variant = (signed char)variant;
+        chosen[p][id].card = (int)rows[i].card; chosen[p][id].costume = (unsigned)c;
+        chosen[p][id].variant = (int)variant;
     }
     chosen[p][id].filled = 1;
     tmst_skin_row_label(&rows[i], label, sizeof label);
     tmst_log("skins: P%u's %s: fighter %u wears %s (costume %u, model %d, skin %d, card %d; %s)", p + 1, who, id, label,
              chosen[p][id].costume, chosen[p][id].variant, chosen[p][id].skin, chosen[p][id].card, from);
+}
+unsigned tmst_skins_fill(unsigned slot, unsigned id, unsigned costume) {
+    if (!on || slot > 1 || id >= IDS) return costume;
+    fill_member(slot, id, costume, 0);
+    return chosen[slot][id].kind ? chosen[slot][id].costume & 3u : costume;
 }
 /* Each loading screen: a team whose members changed since (the Expanded's redraw comes on the
  * loading screen too) draws its filled places again, the CPU's all of them. */
@@ -934,6 +947,7 @@ static void keep_costumes(void) {
         if (cpu_dress.valid && s == cpu_dress.slot) continue;
         if (s == 1 && tmst_tournament_grid_state() != -1) continue;
         unsigned id = psx_mod_read_half(FIGHTERS + s * 2), costume = psx_mod_read_half(COSTUMES + s * 2);
+        if (tmst_tournament_dresses(s, id)) continue;
         if (id >= IDS || !human(s) || !chosen[s][id].kind || chosen[s][id].kind == TMST_ROW_LEGACY + 1) continue;
         if (costume == chosen[s][id].costume) continue;
         tmst_log("skins: P%u (fighter %u) keeps its costume %u (the game gave %u: a mirror match)", s + 1, id,
@@ -968,7 +982,7 @@ static void school_set_up(void) {
     fill_draw();
     for (unsigned s = 0; s < 2; s++) {
         unsigned id = psx_mod_read_half(FIGHTERS + s * 2);
-        if (!school_fighter(id)) continue;
+        if (!school_fighter(id) || tmst_tournament_dresses(s, id)) continue;
         if (human(s)) {                          /* as keep_costumes; a filled place's LEGACY too */
             if ((s == 1 && tmst_tournament_grid_state() != -1) || !chosen[s][id].kind ||
                 (chosen[s][id].kind == TMST_ROW_LEGACY + 1 && !chosen[s][id].filled)) continue;
@@ -995,8 +1009,18 @@ void __wrap_tekken3_cpu_costume_fight_set_up(void) {
 }
 #endif
 
+/* The cabinet key of the pack the add-on (Jarkins) put on this slot's fighter (skin.txt's
+ * `model`), -1 none; weak: without the add-on there is none. */
+extern int jarkins_skins_pack_model(int player, int character) __attribute__((weak));
 static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
-    if (!on || slot > 1) return TMST_MODEL_PASS;
+    if (!on || slot > 1 || tmst_tournament_dresses(slot, id)) return TMST_MODEL_PASS;
+    /* Local 16: a CPU side wearing an add-on's pack (the same native as the player's card: the
+     * add-on paints one pack a native) draws the model the pack was cut for, not the CPU's
+     * outfit (P1 painted nothing). The Expanded gives it from the pack's key
+     * (src/tekken3_native_moves.c pack_card_costume, King's rule too): passed on to it. */
+    if (kind != TMST_MODEL_CPU_GUEST && id < TMST_NATIVES && !human(slot) && jarkins_skins_pack_model &&
+        jarkins_skins_pack_model((int)slot, (int)id) >= 0)
+        return TMST_MODEL_PASS;
     if (kind == TMST_MODEL_CPU_NATIVE && due.valid && slot == due.slot && id == due.id && (value & 3) == due.costume)
         return due.ps1 ? -1 : due.variant >= 0 ? due.variant : TMST_MODEL_PASS;
     if (cpu_dress.valid && slot == cpu_dress.slot && id == cpu_dress.id) {
@@ -1016,6 +1040,9 @@ static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
     if (kind == TMST_MODEL_CPU_GUEST && id < IDS && human(slot) && chosen[slot][id].kind == TMST_ROW_EXTRA + 1 &&
         chosen[slot][id].filled && chosen[slot][id].variant >= CARD_COSTUME)
         return chosen[slot][id].variant;
+    /* VS Mode Plus (local 15): the AI's side is CPU only through VS+ (issue #34), its costume
+     * the player's pick on the panel: no CPU COSTUME draw over it (-1: the game's costume). */
+    if ((kind == TMST_MODEL_CPU_GUEST || kind == TMST_MODEL_CPU_NATIVE) && mode() == 1) return -1;
     if (kind == TMST_MODEL_CPU_GUEST || id >= TMST_NATIVES || !human(slot)) return TMST_MODEL_PASS;
     unsigned k = chosen[slot][id].kind;
     /* A LEGACY: its own TTT1 variant (the Legacy Costume Pack's files), whatever the costume:
@@ -1049,7 +1076,7 @@ static int model_hook(int kind, unsigned slot, unsigned id, unsigned value) {
 static int worn[2] = {-1, -1};
 static int carded[2];            /* the slot wears an add-on's card: the gallery's own answer (its pack's paint) */
 static int slot_skin(unsigned s, unsigned id) {
-    if (id >= IDS) return -1;
+    if (id >= IDS || tmst_tournament_dresses(s, id)) return -1;
     if (s == 1 && tmst_tournament_grid_state() != -1) return tmst_tournament_skin(id);
     if (cpu_dress.valid && s == cpu_dress.slot && id == cpu_dress.id) return cpu_dress.skin;
     if (human(s) && chosen[s][id].kind == TMST_ROW_EXTRA + 1) return chosen[s][id].skin;
@@ -1069,7 +1096,7 @@ static void cards_tick(unsigned screen) {
     } else if (screen == LOADING && !(gpu_tekken3_selector_active && gpu_tekken3_selector_active())) {
         for (unsigned s = 0; s < 2; s++) {
             unsigned id = psx_mod_read_half(FIGHTERS + s * 2);
-            int mine = id < IDS && human(s) && !(s == 1 && tmst_tournament_grid_state() != -1) &&
+            int mine = id < IDS && human(s) && !tmst_tournament_dresses(s, id) && !(s == 1 && tmst_tournament_grid_state() != -1) &&
                        chosen[s][id].kind == TMST_ROW_EXTRA + 1 &&
                        !(chosen[s][id].filled && id >= TMST_NATIVES);      /* the Random fill's guest: its files are handed over */
             if (cpu_dress.valid && s == cpu_dress.slot && id == cpu_dress.id) {
@@ -1089,7 +1116,8 @@ static void wear_tick(void) {
         for (int i = 0; i < n; i++) if (skins[i] == skin && button_costume(buttons[i]) == costume) over = 1;
         worn[s] = over ? skin : -1;
         carded[s] = cpu_dress.valid && s == cpu_dress.slot && id == cpu_dress.id ? cpu_dress.card >= 0
-                  : id < IDS && human(s) && chosen[s][id].kind == TMST_ROW_EXTRA + 1 && chosen[s][id].card >= 0;
+                  : id < IDS && human(s) && !tmst_tournament_dresses(s, id) && chosen[s][id].kind == TMST_ROW_EXTRA + 1 &&
+                    chosen[s][id].card >= 0;
         if (worn[s] != told[s]) {
             told[s] = worn[s];
             if (worn[s] >= 0) tmst_log("skins: P%u (fighter %u) wears skin %d", s + 1, id, worn[s]);
@@ -1169,6 +1197,7 @@ static void arrow(TmstPrims *k, int x, int y, int dir, uint32_t colour) {
     triangle(k, colour, x, y, x + 8 * dir, y - 6, x + 8 * dir, y + 6);
 }
 static int glyph(char c) {
+    if (c == '0') c = 'O';             /* the title font has no zero: its O (local 16) */
     if (c >= '1' && c <= '9') return c - '1';
     if (c >= 'A' && c <= 'Z') return 9 + c - 'A';
     return c == '!' ? 35 : -1;
@@ -1181,6 +1210,7 @@ static uint32_t uv(int i, int du, int dv) {      /* u is 8 bits: the last column
 static void text(TmstPrims *k, const char *s, int cx, int y, int num, int den, uint32_t tint) {
     int n = (int)strlen(s), advance = ADVANCE * num / den, w = GLYPH_W * num / den, h = GLYPH_H * num / den;
     int x = cx - (n * advance + (w - advance)) / 2;
+    tmst_prim_as_game(k, 1);                      /* the arcade HUD's finer letters */
     for (; *s; s++, x += advance) {
         int i = glyph(*s);
         if (i < 0) continue;
@@ -1191,6 +1221,7 @@ static void text(TmstPrims *k, const char *s, int cx, int y, int num, int den, u
         put(k, tmst_xy(x, y + h)); put(k, uv(i, 0, GLYPH_H));
         put(k, tmst_xy(x + w, y + h)); put(k, uv(i, GLYPH_W, GLYPH_H));
     }
+    tmst_prim_as_game(k, 0);
 }
 static void panel_prims(TmstPrims *k, unsigned slot) {
     const Panel *q = &panel[slot];

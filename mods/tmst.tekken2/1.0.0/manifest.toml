@@ -3,7 +3,7 @@ id = "tmst.tekken2"
 version = "1.0.0"
 name = "Tekken 2 Content"
 author = "TMST"
-description = "What the add-on takes from your own Tekken 2 PlayStation disc (Setup TMST.cmd), in one package: Tekken 2 Content switches it all on or off, and under it, in the TMST / Tekken 2 Content group, each part on its own. Music: Tekken 2's and the Tekken 1 stage themes it plays again, as the Jukebox's TEKKEN 1 and TEKKEN 2 categories (Console and Arcade). Stages: Tekken 2's 23 stages, drawn by the game's stage engine, picked as TEKKEN 2 on the STAGE line of VS and Practice. Wireframe Mode: Tekken 2's hidden mode, your fighter in green lines, the camera behind its head, switched on in GAME OPTION. Big Head Mode: Tekken 2's hidden mode, big heads and hands, set in GAME OPTION. Restart after toggling this package."
+description = "Tekken 2's music, stages and hidden modes, from your own disc."
 license = "PolyForm-Noncommercial-1.0.0"
 resolver = "declarative"
 save_compatibility = "shared"
@@ -12,12 +12,14 @@ save_compatibility = "shared"
 game_id = "SLUS-00402"
 exe_sha256 = "fbda8b68e5799dbef4af39a161783bc670c15b0aa0e87dce65e210717da19b8c"
 
-# The package's switch: off, none of its parts runs (each requires it); on,
-# each part is switched on its own (the parts' group, the next one down).
+# The parts are settings of the feature (the Mods tab shows them beside the
+# list once it is chosen), on until switched off; off, their plugins do not run.
+# The launcher shows 511 characters of a description and does not wrap a
+# setting's: broken by hand.
 [[feature]]
 id = "tekken2"
 name = "Tekken 2 Content"
-description = "Everything taken from your Tekken 2 disc (given to Setup TMST.cmd): off, none of it; on, switch its parts on one by one in the TMST / Tekken 2 Content group below (switching a part on switches this on too). Restart after changing."
+description = "Brings Tekken 2 into the game. Switch each part on or off below:\n\n- Music: Tekken 1 and 2 music for the Jukebox\n- Stages: all 23 stages, Classic or Remake\n- Wireframe Mode: your fighter in green lines\n- Big Head Mode: big heads and hands\n\nNeeds: your Tekken 2 disc in Setup TMST."
 group = "TMST"
 default_enabled = false
 
@@ -25,66 +27,62 @@ default_enabled = false
 feature = "tekken2"
 id = "tmst.tekken2"
 
-[[feature]]
+[[option]]
+feature = "tekken2"
 id = "music"
-name = "Music"
-description = "The Tekken 1 and Tekken 2 music (Console and Arcade) in the Jukebox (switch the Jukebox on too), made by Setup TMST.cmd from your Tekken 2 disc: Tekken 2's and the ten Tekken 1 stage themes it plays again. The Tekken 2 stages and Tournament Mode play their pieces with the Jukebox off too. Off: those categories are hidden, and a fighter given such music plays the game's own until it is on again. Needs Tekken 2 Content. Restart after changing."
-group = "TMST / Tekken 2 Content"
-default_enabled = false
+label = "Music"
+group = "Tekken 2 Content"
+description = "Tekken 1 and 2 music, Console and Arcade.\n\n- Jukebox (switch it on too): the TEKKEN 1 and TEKKEN 2 categories\n- Tekken 2 stages and Tournament Mode: their own music\n- A Tekken 1 disc in Setup TMST adds the rest of its songs"
+type = "boolean"
+default = "true"
 
 [[plugin]]
-feature = "music"
+feature = "tekken2"
 id = "tmst.tekken2.music"
+when_option = "music"
+when_value = "true"
 
-[[constraint]]
-feature = "music"
-kind = "requires_feature"
-requires_feature = "tekken2"
-
-[[feature]]
+[[option]]
+feature = "tekken2"
 id = "stages"
-name = "Stages"
-description = "Tekken 2's 23 stages (Classic: its panorama and floor), made by Setup TMST.cmd from your Tekken 2 disc and drawn by the game's stage engine as Tekken 3 arcade's are (keep the Arcade Stages feature on; tekken3.zip is not needed for the Classic). Remake: all 23 remade, with scenery, animations, new painted backgrounds, falling petals and leaves, insects, rain, grass, birds and other animals, lightning (built with the Expanded setup's tekken3.zip). Performance: the Remake with less on it (no grass, animals, helicopter, ship or insects; fewer petals, leaves and pieces of scenery) for slower computers. Pick them as TEKKEN 2 on the STAGE line of VS and Practice (Stage Select on); GAME OPTION's TEKKEN 2 STAGES row picks the version. Needs Tekken 2 Content. Restart after changing."
-group = "TMST / Tekken 2 Content"
-default_enabled = false
+label = "Stages"
+group = "Tekken 2 Content"
+description = "All 23 stages: TEKKEN 2 on the STAGE line of VS and Practice.\nChoose the version in GAME OPTION, TEKKEN 2 STAGES:\n\n- Classic: the original look\n- Remake: new backgrounds, scenery and animation\n- Performance: the Remake with fewer effects\n\nNeeds: Arcade Stages and Stage Select on; tekken3.zip for the\nRemake and Performance."
+type = "boolean"
+default = "true"
 
 [[plugin]]
-feature = "stages"
+feature = "tekken2"
 id = "tmst.tekken2.stages"
+when_option = "stages"
+when_value = "true"
 
-[[constraint]]
-feature = "stages"
-kind = "requires_feature"
-requires_feature = "tekken2"
-
-[[feature]]
+[[option]]
+feature = "tekken2"
 id = "wireframe"
-name = "Wireframe Mode"
-description = "Tekken 2's hidden Wireframe Mode: your fighter drawn in glowing green lines, no fill, and the camera just behind its head, looking the way the body faces. Not a button at the selector as in Tekken 2: GAME OPTION's TEKKEN 2 WIREFRAME MODE row, OFF or ON. Arcade, Team Battle, Tournament, Time Attack, Survival and Practice, with one human player (a challenger's fight, or a Team Battle of two players, keeps the game's own look); throws keep the game's camera. Needs Tekken 2 Content. Restart after changing."
-group = "TMST / Tekken 2 Content"
-default_enabled = false
+label = "Wireframe Mode"
+group = "Tekken 2 Content"
+description = "Tekken 2's hidden mode: your fighter in glowing green lines, seen\nfrom just behind its head.\n\n- Switch it on in GAME OPTION, TEKKEN 2 WIREFRAME MODE\n- For one player; not in VS or Tekken Force"
+type = "boolean"
+default = "true"
 
 [[plugin]]
-feature = "wireframe"
+feature = "tekken2"
 id = "tmst.tekken2.wireframe"
+when_option = "wireframe"
+when_value = "true"
 
-[[constraint]]
-feature = "wireframe"
-kind = "requires_feature"
-requires_feature = "tekken2"
-
-[[feature]]
+[[option]]
+feature = "tekken2"
 id = "bighead"
-name = "Big Head Mode"
-description = "Tekken 2's hidden Big Head Mode: the fighters' heads and hands grow and their arms and legs get thicker, as Tekken 2's own table has them, only the look (the hits stay the same), and their voices sound 3 semitones higher, as in Tekken 2. Not Select held at the selector as in Tekken 2: GAME OPTION's TEKKEN 2 BIG HEAD MODE row, OFF, BIG or BIGGER (Tekken 2's two sizes). All fighters, in Arcade, VS, Team Battle, Tournament, Time Attack, Survival, Practice, Tekken Ball and Tekken Force, and the attract's Embus and demo fights. Needs Tekken 2 Content. Restart after changing."
-group = "TMST / Tekken 2 Content"
-default_enabled = false
+label = "Big Head Mode"
+group = "Tekken 2 Content"
+description = "Tekken 2's hidden mode: big heads and hands, higher voices.\nThe hits stay the same.\n\n- Choose BIG or BIGGER in GAME OPTION, TEKKEN 2 BIG HEAD MODE"
+type = "boolean"
+default = "true"
 
 [[plugin]]
-feature = "bighead"
+feature = "tekken2"
 id = "tmst.tekken2.bighead"
-
-[[constraint]]
-feature = "bighead"
-kind = "requires_feature"
-requires_feature = "tekken2"
+when_option = "bighead"
+when_value = "true"

@@ -475,7 +475,8 @@ class Bugfix(unittest.TestCase):
         for the stage routine's call, given back after the extras): pushed
         only past the leash, unturned by the axis (2026-11-08, "A")."""
         c = (ADDON / 'src/tekken2/tmst_tekken2_anchor.c').read_text(encoding='utf-8')
-        for key in ('LEASH = 4000.0', '} else if (!psx_mod_read_word(PAUSED) && d > LEASH) {', 'shift(dx, dz);', 'shift(-dx, -dz);',
+        for key in ('LEASH = 4000.0', 'tmst_tekken2_takkle_drawn() ? 1000.0 : LEASH',
+                    '} else if (!psx_mod_read_word(PAUSED) && d > leash) {', 'shift(dx, dz);', 'shift(-dx, -dz);',
                     'HISTORY_P1 + 8 + 16 * k', 'TMST_T2_ANCHOR',
                     # the Church fixed to the floor (FIXW): grid anchor, unturned, its walls (COLL)
                     'fabs(m[k] - *a[k]) > P / 10 * 6', 'psx_mod_write_word(AXIS, 0);', 'ROOT_P1 = 0x800a9228',
@@ -501,8 +502,8 @@ class Bugfix(unittest.TestCase):
         self.assertEqual(out[b'T2TL'], parts[1][1])
         self.assertEqual(rs.own_tiles(parts[:2]), parts[:2])             # not fixed: the engine's
         c = (ADDON / 'src/tekken2/tmst_tekken2_extras.c').read_text(encoding='utf-8')
-        self.assertIn('section(b, size, "T2TL", &len)', c)
-        self.assertIn('own_tiles_draw(&g);', c)
+        self.assertIn('tiles_load(&s_own, "T2TL", b, size);', c)
+        self.assertIn('own_tiles_draw(&g, NULL);', c)
         self.assertNotIn('keep_in_view', (ADDON / 'src/tekken2/tmst_tekken2_anchor.c').read_text(encoding='utf-8'))
         made = ADDON / 'workspace/t2-stages/remake/stage04.ast'
         if made.is_file():
